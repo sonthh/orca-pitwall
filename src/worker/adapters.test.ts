@@ -170,6 +170,8 @@ test('language: the setting travels in the snapshot, and the status bar follows 
   const { worker, host } = await mounted({ codexHome: h.codex, language: 'zh-CN' }, [agent('t1', 'codex', CODEX)])
   const s = (await worker.request('pitwall.snapshot')) as Snapshot
   assert.equal(s.language, 'zh-CN')
+  assert.equal(((await worker.request('pitwall.setDemo', { on: true })) as Snapshot).language, 'zh-CN', 'demo mode too')
+  await worker.request('pitwall.setDemo', { on: false })
   assert.equal(s.note, null)
   // The status bar is written when a snapshot is posted; clearing the lists posts one.
   await worker.request('pitwall.reset')

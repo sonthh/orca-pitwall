@@ -603,7 +603,7 @@ export class Pitwall {
   }
 
   snapshot(now = Date.now()): Snapshot {
-    if (this.demo) return demoSnapshot(now, this.demoStartedAt, this.showCost)
+    if (this.demo) return { ...demoSnapshot(now, this.demoStartedAt, this.showCost), language: this.language }
     const order: Record<AgentState, number> = { blocked: 0, working: 1, waiting: 2, done: 3, unknown: 4 }
     const agents = [...this.tracked.values()].map((t) => this.view(t, now))
     agents.sort((a, b) => order[a.state] - order[b.state] || b.stateSince - a.stateSince)
