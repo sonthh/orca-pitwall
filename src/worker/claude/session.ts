@@ -1,9 +1,12 @@
 // One Claude Code session: its transcript, its subagents' transcripts, and the view they give.
 import type { SubagentView, TurnView } from '../../shared/types'
 import type { Gate } from '../gate'
-import { listSubagents, Tail, type SubagentFile, type TranscriptLocator } from './files'
+import { LOG_HORIZON_MS, LOOKUP_DELAYS_MS, type ParserEvent, type SessionLocator, type TranscriptReader } from '../adapter'
+import { listSubagents, Tail, type SubagentFile } from './files'
 import { mask, oneLine } from '../summarize'
-import { TranscriptParser, type ParserEvent, type Turn } from './transcript'
+import { TranscriptParser } from './transcript'
+
+export { turnView } from '../adapter'
 
 interface Sub {
   agentId: string
@@ -14,13 +17,9 @@ interface Sub {
   closed: boolean
 }
 
-/** Events older than this at load time are history: counted, not logged. */
-const LOG_HORIZON_MS = 30 * 60 * 1000
 const SUB_IDLE_DONE_MS = 10 * 60 * 1000
-/** Lookup backoff for a transcript that is not on this machine (remote host, other config folder). */
-const LOOKUP_DELAYS_MS = [3_000, 3_000, 10_000, 30_000, 120_000, 300_000]
 
-export class ClaudeSession {
+export class ClaudeSession implements TranscriptReader {
   parser: TranscriptParser
   path: string | null = null
   private tail: Tail | null = null
@@ -29,7 +28,6 @@ export class ClaudeSession {
   private lastLookup = 0
   private misses = 0
   private spawnsSeen = -1
-  /** Sum of subagent cost when the current turn started, so a turn's cost includes its subagents. */
 
   constructor(
     readonly sessionId: string,
@@ -69,7 +67,7 @@ export class ClaudeSession {
   }
 
   /** Reads what was appended since the last poll. Returns true when anything changed. */
-  async poll(locator: TranscriptLocator): Promise<boolean> {
+  async poll(locator: SessionLocator): Promise<boolean> {
     this.polls++
     if (!this.tail) {
       const wait = LOOKUP_DELAYS_MS[Math.min(this.misses, LOOKUP_DELAYS_MS.length - 1)]
@@ -84,28 +82,31 @@ export class ClaudeSession {
       this.tail = new Tail(this.path)
     }
     let changed = false
-    const r = await this.tail.poll((l) => this.parser.line(l))
+    // A rewritten file: start over with a fresh parser before its first line is read.
+    const restart = () => {
+      this.parser = this.makeParser(false)
+      this.subs.clear()
+      this.spawnsSeen = -1
+      this.gate.forget(this.agentKey)
+    }
+    const r = await this.tail.poll((l) => this.parser.line(l), undefined, restart)
     if (r === 'gone') {
       // A new Tail reads the file from the start, so the parser must start over too, or every
       // request is counted twice when the file comes back.
       this.tail = null
-      this.parser = this.makeParser(false)
-      this.subs.clear()
-      this.spawnsSeen = -1
-      this.gate.forget(this.agentKey)
+      restart()
       return true
     }
-    if (r === 'reset') {
-      // The file was rewritten: start over with a fresh parser on the same tail.
-      this.parser = this.makeParser(false)
-      this.subs.clear()
-      this.spawnsSeen = -1
-      this.gate.forget(this.agentKey)
-      changed = true
-    }
-    if (r === 'read') changed = true
+    if (r === 'read' || r === 'reset') changed = true
     if (this.path) changed = (await this.pollSubs()) || changed
     return changed
+  }
+
+  /** When the transcript or a subagent's last grew: a working agent that writes nothing may be stuck. */
+  lastActivity(): number {
+    let at = Math.max(this.tail?.mtime ?? 0, this.parser.lastAt)
+    for (const s of this.subs.values()) at = Math.max(at, s.tail.mtime, s.parser.lastAt)
+    return at
   }
 
   /** Cost of the subagents started in the current turn (none before its prompt counts). */
@@ -188,6 +189,11 @@ export class ClaudeSession {
     return out
   }
 
+  retry(): void {
+    this.misses = 0
+    this.lastLookup = 0
+  }
+
   /** Cost of the session including its subagents. */
   totalCost(): number | null {
     if (!this.parser.costKnown) return null
@@ -198,9 +204,4 @@ export class ClaudeSession {
     }
     return c
   }
-}
-
-export function turnView(t: Turn | null): TurnView | null {
-  if (!t) return null
-  return { startedAt: t.startedAt, endedAt: t.endedAt, prompt: t.prompt, tools: t.tools, edits: t.edits, errors: t.errors, agents: t.agents, costUsd: t.costUsd }
 }

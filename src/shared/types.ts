@@ -1,5 +1,6 @@
-// The snapshot the worker sends to every open Pitwall panel. Agent-neutral: an adapter (only
-// Claude Code today) fills the transcript-based fields; Orca itself fills state and tool calls.
+// The snapshot the worker sends to every open Pitwall panel. Agent-neutral: an adapter (Claude Code,
+// Codex, DeepSeek Harness) fills the transcript-based fields; Orca itself fills state and tool calls.
+import type { Locale } from './i18n'
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done' | 'unknown'
 export type GateState = 'running' | 'asking' | 'ok' | 'error' | 'denied'
@@ -60,6 +61,12 @@ export interface AgentView {
   state: AgentState
   stateSince: number
   source: 'transcript' | 'orca-only'
+  /** Pitwall has a transcript reader for this kind of agent; when it has none the card says so. */
+  hasAdapter?: boolean
+  /** The transcript was found but cannot be decoded on this machine. */
+  undecodable?: boolean
+  /** Working, and its transcript has not grown since this time: a long command, or a stuck one. */
+  quietSince?: number | null
   /** The transcript exists but its format is not one Pitwall reads. */
   formatUnknown: boolean
   /** Its transcript is still being read for the first time: no number is final yet. */
@@ -68,9 +75,9 @@ export interface AgentView {
   effort: string | null
   ctxTokens: number
   ctxWindow: number
-  /** The model's own window, and where ctxWindow comes from: the model, the auto-compact window, or the Context window setting. */
+  /** The model's own window, and where ctxWindow comes from: the model, the auto-compact window, the Context window setting, or the agent's own report. */
   ctxModelWindow: number
-  ctxBasis: 'model' | 'compact' | 'setting'
+  ctxBasis: 'model' | 'compact' | 'setting' | 'agent'
   compactions: number
   costUsd: number | null
   outTokens: number
@@ -131,14 +138,17 @@ export interface Snapshot {
   scope: Scope
   demo: boolean
   showCost: boolean
+  /** The Language setting; the panel resolves `auto` with Orca's own language. */
+  language: 'auto' | Locale
   agents: AgentView[]
   gate: GateEntry[]
   log: LogEntry[]
-  note: string | null
+  /** Why the agent list is empty, for the panel to say in its language. */
+  note: 'noAgents' | 'noWorkspace' | null
   /** Claude Code Remote Control sessions running outside Orca on this machine. */
   remote: AgentView[]
-  /** Why the Remote Control list is not limited to the focused workspace, when it is not. */
-  remoteNote: string | null
+  /** Set when the Remote Control list could not be limited to the focused workspace's folder. */
+  remoteNote: 'everyFolder' | null
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = {
@@ -147,6 +157,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   scope: 'focused',
   demo: false,
   showCost: true,
+  language: 'auto',
   agents: [],
   gate: [],
   log: [],

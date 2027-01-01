@@ -1,0 +1,250 @@
+// The worker end to end with agents other than Claude Code: Orca says which agents run, each adapter reads its own transcript.
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import type { JsonValue } from 'orca'
+import * as c from '../../test/codex'
+import * as d from '../../test/dsh'
+import { strings } from '../shared/i18n'
+import type { Snapshot } from '../shared/types'
+import * as main from './index'
+import { statusBarOf } from './index'
+
+const CODEX = '01a25650-2ae8-7b30-8003-d42f106d680e'
+const DSH = 'bf6c74fd-eca4-4bae-ae4a-1164b685202f'
+const caps = ['agent:read', 'workspace:read', 'storage:own', 'settings:own']
+const hooks = ['agent.tool.before', 'agent.tool.after']
+const events = ['agent.status.changed', 'workspace.changed']
+const iso = (at: number) => new Date(at).toISOString()
+
+function homes() {
+  const root = mkdtempSync(join(tmpdir(), 'pitwall-adapters-'))
+  const codex = join(root, 'codex')
+  const dsh = join(root, 'dsh')
+  const claude = join(root, 'claude')
+  mkdirSync(join(codex, 'sessions', '2026', '01', '01'), { recursive: true })
+  mkdirSync(join(dsh, 'sessions', '--work-app--', DSH), { recursive: true })
+  mkdirSync(join(claude, 'projects'), { recursive: true })
+  return { root, codex, dsh, claude, rollout: join(codex, 'sessions', '2026', '01', '01', `rollout-2026-01-01T10-00-00-${CODEX}.jsonl`), dshFile: join(dsh, 'sessions', '--work-app--', DSH, 'session.v4.jsonl') }
+}
+
+async function mounted(settings: Record<string, JsonValue>, agents: unknown[], storage: Record<string, JsonValue> = {}) {
+  const host = mockHost({
+    capabilities: caps,
+    settings,
+    storage,
+    results: {
+      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'app', terminals: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] },
+      'agents.list': { agents },
+      'statusBar.update': {}
+    }
+  })
+  const worker = await mountWorker(main, { host, hooks, events })
+  return { host, worker }
+}
+
+const agent = (terminalId: string, kind: string, sessionId: string | null, state = 'working') => ({ terminalId, title: kind, agent: kind, state, stateStartedAt: 1, sessionId })
+
+test('a Codex agent: model, context against the window Codex reports, turn and tool calls; no cost', async () => {
+  const h = homes()
+  const recent = Date.now() - 2000
+  writeFileSync(
+    h.rollout,
+    [
+      c.meta(0),
+      c.taskStarted(0),
+      c.turnContext(0),
+      c.userMessage(1, 'make the limiter faster'),
+      c.command(2, 'exec-1', 'npm test'),
+      c.tokens(3, { input: 47_000, cached: 40_000, output: 500 }, 47_500),
+      // A call from a moment ago: it belongs in the tool call list.
+      JSON.stringify({ timestamp: iso(recent), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-2', command: ['/bin/zsh', '-lc', 'npm run lint'], status: 'failed', exit_code: 1 }, started_at_ms: recent - 500, completed_at_ms: recent } })
+    ].join('\n') + '\n'
+  )
+  // The Claude folder setting points somewhere else: Codex is looked for in its own folder.
+  const { worker } = await mounted({ claudeConfigDir: h.claude, codexHome: h.codex }, [agent('t1', 'codex', CODEX)])
+  const s = (await worker.request('pitwall.snapshot')) as Snapshot
+  const a = s.agents[0]
+  assert.equal(a.agentKind, 'codex')
+  assert.equal(a.source, 'transcript')
+  assert.equal(a.hasAdapter, true)
+  assert.equal(a.model, 'gpt-6.2-sol')
+  assert.equal(a.effort, 'medium')
+  assert.equal(a.ctxTokens, 47_500)
+  assert.equal(a.ctxWindow, 475_000)
+  assert.equal(a.ctxBasis, 'agent')
+  assert.equal(a.costUsd, null)
+  assert.equal(a.turn!.prompt, 'make the limiter faster')
+  assert.equal(a.turn!.tools, 2)
+  assert.equal(a.turn!.errors, 1)
+  assert.equal(a.turn!.costUsd, null)
+  assert.deepEqual(a.subagents, [])
+  assert.deepEqual(s.gate.map((g) => `${g.tool} ${g.summary} ${g.state} ${g.family}`), ['shell npm run lint error shell'])
+  assert.ok(s.log.some((l) => l.kind === 'error' && l.text.includes('npm run lint')))
+  assert.equal(statusBarOf(s, true).text, '1 working · ctx 10%')
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('the Context window setting is for Claude Code: a window the agent reports is not overridden', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0, 258_400), c.turnContext(0), c.tokens(1, { input: 25_000, output: 840 }, 25_840, 258_400)].join('\n') + '\n')
+  const { worker } = await mounted({ codexHome: h.codex, contextWindow: '1000000' }, [agent('t1', 'codex', CODEX)])
+  const a = ((await worker.request('pitwall.snapshot')) as Snapshot).agents[0]
+  assert.equal(a.ctxWindow, 258_400)
+  assert.equal(a.ctxBasis, 'agent')
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('a DSH agent: model and turn, and no context gauge because DSH records no token usage', async () => {
+  const h = homes()
+  writeFileSync(h.dshFile, [d.session(0), d.requestContext(1), d.requestHeader(1), d.turnStart(2), d.userMessage(2, 'tidy the docs'), d.toolCall(3, 'c1', 'write', { file_path: '/work/app/README.md' }), d.toolResult(4, 'c1')].join('\n') + '\n')
+  const { worker } = await mounted({ dshHome: h.dsh }, [agent('t1', 'dsh', DSH)])
+  const s = (await worker.request('pitwall.snapshot')) as Snapshot
+  const a = s.agents[0]
+  assert.equal(a.source, 'transcript')
+  assert.equal(a.model, 'deepseek-v4')
+  assert.equal(a.effort, 'high')
+  assert.equal(a.ctxWindow, 0)
+  assert.equal(a.ctxTokens, 0)
+  assert.equal(a.costUsd, null)
+  assert.equal(a.turn!.prompt, 'tidy the docs')
+  assert.equal(a.turn!.edits, 1)
+  assert.equal(statusBarOf(s, true).text, '1 working')
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('agents side by side: each read by its own adapter, and one without an adapter still gets a card', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'codex task')].join('\n') + '\n')
+  writeFileSync(h.dshFile, [d.requestContext(0), d.turnStart(1), d.userMessage(1, 'dsh task')].join('\n') + '\n')
+  const { worker } = await mounted({ claudeConfigDir: h.claude, codexHome: h.codex, dshHome: h.dsh }, [
+    agent('t1', 'codex', CODEX),
+    agent('t2', 'dsh', DSH),
+    agent('t3', 'gemini', 'cccccccc-1111-2222-3333-444444444444'),
+    // A Codex session whose rollout is not on this machine (another host, another CODEX_HOME).
+    agent('t4', 'codex', 'dddddddd-1111-2222-3333-444444444444', 'done')
+  ])
+  const s = (await worker.request('pitwall.snapshot')) as Snapshot
+  const by = new Map(s.agents.map((a) => [a.agentKind + ':' + a.state, a]))
+  assert.equal(by.get('codex:working')!.turn!.prompt, 'codex task')
+  assert.equal(by.get('dsh:working')!.turn!.prompt, 'dsh task')
+  const gemini = by.get('gemini:working')!
+  assert.equal(gemini.source, 'orca-only')
+  assert.equal(gemini.hasAdapter, false)
+  const missing = by.get('codex:done')!
+  assert.equal(missing.source, 'orca-only')
+  assert.equal(missing.hasAdapter, true)
+  // Hooks work for any agent, adapter or not.
+  await worker.hooks.fire('agent.tool.before', { agent: 'gemini', workspaceId: 'w1', terminalId: 't3', tool: 'shell', input: { command: 'ls' }, callId: 'g1' })
+  const after = (await worker.request('pitwall.snapshot')) as Snapshot
+  assert.equal(after.gate.find((g) => g.id === 'g1')!.agentKey, gemini.key)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('a working agent whose transcript has not grown for minutes is quiet; a fresh one and an idle one are not', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'long job')].join('\n') + '\n')
+  const old = new Date(Date.now() - 10 * 60_000)
+  utimesSync(h.rollout, old, old)
+  writeFileSync(h.dshFile, [d.requestContext(0), d.turnStart(1), d.userMessage(1, 'fresh job')].join('\n') + '\n')
+  const { worker } = await mounted({ codexHome: h.codex, dshHome: h.dsh }, [agent('t1', 'codex', CODEX), agent('t2', 'dsh', DSH)])
+  let s = (await worker.request('pitwall.snapshot')) as Snapshot
+  const codex = s.agents.find((a) => a.agentKind === 'codex')!
+  assert.ok(codex.quietSince && Math.abs(codex.quietSince - old.getTime()) < 2000)
+  assert.equal(s.agents.find((a) => a.agentKind === 'dsh')!.quietSince, null)
+  await worker.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'p', terminalId: 't1', state: 'done', receivedAt: Date.now(), sessionId: CODEX })
+  s = (await worker.request('pitwall.snapshot')) as Snapshot
+  assert.equal(s.agents.find((a) => a.agentKind === 'codex')!.quietSince, null)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('language: the setting travels in the snapshot, and the status bar follows it or the language the panel reports', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.tokens(1, { input: 47_000, output: 500 }, 47_500)].join('\n') + '\n')
+  const { worker, host } = await mounted({ codexHome: h.codex, language: 'zh-CN' }, [agent('t1', 'codex', CODEX)])
+  const s = (await worker.request('pitwall.snapshot')) as Snapshot
+  assert.equal(s.language, 'zh-CN')
+  assert.equal(s.note, null)
+  // The status bar is written when a snapshot is posted; clearing the lists posts one.
+  await worker.request('pitwall.reset')
+  const bar = () => host.calls.filter((x) => x.method === 'statusBar.update').map((x) => (x.params as { text: string }).text)
+  assert.equal(bar().at(-1), '1 个运行中 · 上下文 10%')
+  assert.equal(statusBarOf(s, true, strings('zh-CN')).tooltip.split('\n').at(-1), '点击切换 Pitwall 侧边栏')
+  await worker.deactivate()
+
+  // Auto: English until a panel says Orca runs in Chinese; remembered for the next start.
+  const second = await mounted({ codexHome: h.codex }, [agent('t1', 'codex', CODEX)])
+  assert.equal(((await second.worker.request('pitwall.snapshot')) as Snapshot).language, 'auto')
+  await second.worker.request('pitwall.reset')
+  assert.deepEqual(await second.worker.request('pitwall.locale', { locale: 'zh-CN' }), { ok: true })
+  const texts = second.host.calls.filter((x) => x.method === 'statusBar.update').map((x) => (x.params as { text: string }).text)
+  assert.equal(texts[0], '1 working · ctx 10%')
+  assert.equal(texts.at(-1), '1 个运行中 · 上下文 10%')
+  assert.equal(second.host.data().storage.appLocale, 'zh-CN')
+  await second.worker.deactivate()
+
+  const third = await mounted({ codexHome: h.codex }, [], { appLocale: 'zh-CN' })
+  const empty = (await third.worker.request('pitwall.snapshot')) as Snapshot
+  assert.equal(empty.note, 'noAgents')
+  await third.worker.request('pitwall.reset')
+  assert.equal(third.host.calls.filter((x) => x.method === 'statusBar.update').map((x) => (x.params as { text: string }).text).at(-1), '没有 Agent')
+  assert.deepEqual(third.worker.refusals, [])
+  await third.worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('All shows an agent in an Orca chat, which has no terminal, and keeps it over refreshes', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'asked in a chat')].join('\n') + '\n')
+  const asked: string[] = []
+  const host = mockHost({
+    capabilities: caps,
+    settings: { codexHome: h.codex, scope: 'all' },
+    results: {
+      'workspace.list': {
+        workspaces: [
+          { id: 'w1', kind: 'folder', name: 'chat-only', path: '/work/app', branch: null, hostId: null, status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: null } },
+          { id: 'w2', kind: 'folder', name: 'asleep', path: '/work/old', branch: null, hostId: null, status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: null } }
+        ],
+        truncated: false
+      },
+      'agents.list': (params: unknown) => {
+        const id = (params as { workspaceId?: string } | undefined)?.workspaceId
+        if (id) asked.push(id)
+        return { agents: id === 'w1' ? [{ ...agent('', 'codex', CODEX), terminalId: null, title: null }] : [] }
+      },
+      'terminal.list': { terminals: [], truncated: false },
+      'statusBar.update': {}
+    }
+  })
+  const worker = await mountWorker(main, { host, hooks, events })
+  for (let i = 0; i < 3; i++) {
+    const s = (i ? await worker.request('pitwall.setScope', { scope: 'all' }) : await worker.request('pitwall.snapshot')) as Snapshot
+    assert.equal(s.agents.length, 1, `refresh ${i}`)
+    assert.equal(s.agents[0].workspaceName, 'chat-only')
+    assert.equal(s.agents[0].canFocus, false)
+    assert.equal(s.agents[0].turn!.prompt, 'asked in a chat')
+  }
+  assert.ok(!asked.includes('w2'), 'a workspace with nothing in it is not asked')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('a transcript written only once the agent starts working is found then, not after the backoff', async () => {
+  const h = homes()
+  const { worker } = await mounted({ codexHome: h.codex }, [agent('t1', 'codex', CODEX, 'done')])
+  assert.equal(((await worker.request('pitwall.snapshot')) as Snapshot).agents[0].source, 'orca-only')
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'first prompt')].join('\n') + '\n')
+  await worker.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'p', terminalId: 't1', state: 'working', receivedAt: Date.now(), sessionId: CODEX })
+  const s = (await worker.request('pitwall.setScope', { scope: 'focused' })) as Snapshot
+  assert.equal(s.agents[0].lastTurn?.prompt ?? s.agents[0].turn?.prompt, 'first prompt')
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})

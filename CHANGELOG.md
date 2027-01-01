@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Codex.** A Codex agent's card now shows its model and effort, context against the window Codex reports for the session, how much of the last prompt came from cache, its turns (prompt, tools, edits, errors, duration) and its tool calls, read from `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`. Codex runs on a plan or a key Pitwall cannot price, so its cost stays empty. New setting **Codex folder** (empty: `$CODEX_HOME`, else `~/.codex`).
+- **DeepSeek Harness.** Its card shows model, effort, turns and tool calls, read from `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd`. That file is a series of zstd frames, which Pitwall decodes one by one as the session grows. DeepSeek Harness records no token counts, so there is no context gauge rather than a made-up one. New setting **DeepSeek Harness folder** (empty: `$DSH_HOME`, else `~/.dsh`).
+- **简体中文.** The panel and the status bar are available in Simplified Chinese. New setting **Language**: Auto follows Orca's own language.
+- **Quiet.** A working agent whose transcript has not grown for three minutes is marked `quiet 4m`, so a long or stuck command stands out.
+- An agent Pitwall has no transcript reader for says so on its card; a Codex or DeepSeek Harness agent whose transcript is not on this machine says it is waiting for it.
+- Fixed: **All** left out workspaces whose only agents run in an Orca chat, with no terminal open.
+- Fixed: a transcript that was rewritten shorter lost the rows read in that pass.
+- For contributors: adapters share one interface, `src/worker/adapter.ts`; panel text lives in `src/shared/i18n.ts`.
+
+No new permission. Pitwall now also reads files under `~/.codex/sessions` and `~/.dsh/sessions`, when those agents run in Orca.
+
 ## 0.3.0
 
 - **Remote Control** section: Claude Code sessions running outside Orca with Remote Control, read from `~/.claude/sessions/<pid>.json` (never the `*.key` files there). Each shows its name, project, working or idle, context, cost, latest prompt and last activity; click for its card, **↗ Open on claude.ai** to open it. Sessions Orca already shows are not repeated; in **This**, only those in the focused workspace's folder. The status bar counts the ones at work (`RC 2 working`). Demo mode has two.

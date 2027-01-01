@@ -5,31 +5,9 @@
 import { costOf, promptTokens, type Usage } from '../pricing'
 import { EDIT_TOOLS, mask, oneLine, summarizeTool, toolLabel } from '../summarize'
 import { BackgroundTracker, fireLabel, isInjected } from './background'
+import type { ParserEvent, ToolResult, ToolUse, Turn } from '../adapter'
 
-export interface Turn {
-  startedAt: number
-  endedAt: number | null
-  prompt: string
-  tools: number
-  edits: number
-  errors: number
-  agents: number
-  costAtStart: number
-  costUsd: number | null
-}
-
-export interface ToolUse {
-  id: string
-  name: string
-  summary: string
-  at: number
-}
-
-export interface ToolResult {
-  isError: boolean
-  denied: boolean
-  at: number
-}
+export type { ParserEvent, ToolResult, ToolUse, Turn } from '../adapter'
 
 export interface Spawn {
   toolUseId: string
@@ -40,12 +18,6 @@ export interface Spawn {
   agentId: string | null
   endedAt: number | null
   isError: boolean
-}
-
-export interface ParserEvent {
-  at: number
-  kind: 'prompt' | 'spawn' | 'done' | 'edit' | 'error' | 'denied' | 'compact' | 'turn'
-  text: string
 }
 
 const DENIED = /doesn't want to proceed|was (rejected|denied) by the user|user (rejected|denied|declined)|permission to use .* (was )?denied|tool use was rejected/i

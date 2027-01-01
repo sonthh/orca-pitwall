@@ -78,3 +78,19 @@ test('a call filed under a terminal moves to the session the transcript names', 
   g.rekey('t:term', 's:abc')
   assert.equal(g.get('toolu_2')!.agentKey, 's:abc')
 })
+
+test('a call the hook and the transcript number differently is one entry, and the transcript decides its outcome', () => {
+  const g = new Gate()
+  g.before('s:a', { callId: 'call_1', tool: 'Bash', input: { command: 'npm test' } }, 10_000)
+  g.before('s:a', { callId: 'call_2', tool: 'Bash', input: { command: 'npm run lint' } }, 10_100)
+  g.before('s:b', { callId: 'call_3', tool: 'Bash', input: { command: 'ls' } }, 10_000)
+  g.transcriptUse('s:a', { id: 'exec-1', name: 'shell', summary: 'npm test', at: 10_010 }, false, true)
+  g.transcriptResult('exec-1', { isError: true, denied: false, at: 12_000 })
+  g.transcriptUse('s:a', { id: 'exec-2', name: 'shell', summary: 'npm run lint', at: 10_110 }, false, true)
+  g.transcriptResult('exec-2', { isError: false, denied: false, at: 12_000 })
+  assert.deepEqual(g.list().map((e) => `${e.id} ${e.state}`), ['call_1 error', 'call_3 running', 'call_2 ok'])
+  // No hook for these: another kind of tool, another time. They are calls of their own.
+  g.transcriptUse('s:a', { id: 'ws-1', name: 'web_search', summary: 'q', at: 10_050 }, false, true)
+  g.transcriptUse('s:a', { id: 'exec-3', name: 'shell', summary: 'date', at: 60_000 }, false, true)
+  assert.equal(g.size, 5)
+})

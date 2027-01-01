@@ -243,5 +243,5 @@ export function demoSnapshot(now: number, startedAt: number, showCost: boolean):
     { url: 'https://claude.ai/code/session_01DemoRemoteDocsSiteB2', name: 'docs-site-7c', project: 'docs-site', cwd: '/work/docs-site', updatedAt: at(-1_840) }
   )
   log.sort((a, b) => a.at - b.at)
-  return { v: 1, at: now, scope: 'all', demo: true, showCost, agents: [a1, a2, a3], gate, log: log.slice(-60), note: null, remote: [rc1, rc2], remoteNote: null }
+  return { v: 1, at: now, scope: 'all', demo: true, showCost, language: 'auto', agents: [a1, a2, a3], gate, log: log.slice(-60), note: null, remote: [rc1, rc2], remoteNote: null }
 }

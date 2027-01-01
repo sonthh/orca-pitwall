@@ -35,8 +35,8 @@ test('the demo draws every section: alert, agents, subagents, tool calls, activi
 })
 
 test('an empty snapshot offers the demo', () => {
-  const r = render({ ...EMPTY_SNAPSHOT, note: 'No agents here.' }, INITIAL_UI, now)
-  assert.ok(r.agents.includes('No agents here.'))
+  const r = render({ ...EMPTY_SNAPSHOT, note: 'noWorkspace' }, INITIAL_UI, now)
+  assert.ok(r.agents.includes('No workspace is focused.'))
   assert.ok(r.agents.includes('data-action="demo"'))
   assert.equal(r.gate, '')
   assert.equal(r.log, '')
@@ -327,9 +327,9 @@ test('Remote Control: a click opens its card in place, with the claude.ai button
 test('Remote Control: unknown status, loading transcript, note, folded section, only mode', () => {
   const s = demoSnapshot(now, now - 40_000, true)
   s.remote[1] = { ...s.remote[1], state: 'unknown', loading: true, source: 'orca-only', ctxWindow: 0, costUsd: null }
-  s.remoteNote = 'Showing Remote Control sessions from every folder: Orca did not give this workspace\'s folder on this machine.'
+  s.remoteNote = 'everyFolder'
   let r = render(s, INITIAL_UI, now)
-  assert.ok(r.remote.includes('>Unknown</span> · reading its transcript…'))
+  assert.ok(r.remote.includes('>Unknown</span> · Reading its transcript…'))
   assert.ok(r.remote.includes('Showing Remote Control sessions from every folder'))
   r = render(s, { ...INITIAL_UI, expanded: { 'sec:remote': false } }, now)
   assert.ok(r.remote.includes('Remote Control'))
@@ -339,7 +339,7 @@ test('Remote Control: unknown status, loading transcript, note, folded section, 
 })
 
 test('Remote Control without Orca agents: a short line instead of the welcome, and the footer stays', () => {
-  const s = { ...demoSnapshot(now, now - 40_000, true), agents: [], gate: [], log: [], note: 'No agents in this workspace yet.' }
+  const s = { ...demoSnapshot(now, now - 40_000, true), agents: [], gate: [], log: [], note: 'noAgents' as const }
   const r = render(s, INITIAL_UI, now)
   assert.ok(r.agents.includes('empty slim'))
   assert.ok(!r.agents.includes('Try the demo'))
@@ -352,4 +352,96 @@ test('Remote Control tool calls carry the session name in a mixed list', () => {
   const s = demoSnapshot(now, now - 40_000, true)
   const r = render(s, { ...INITIAL_UI, expanded: { 'sec:calls': true } }, now)
   assert.ok(r.gate.includes('billing-a3'))
+})
+
+test('Chinese: every section reads in Chinese, and nothing English is left in the chrome', () => {
+  const s: Snapshot = { ...demoSnapshot(now, now - 40_000, true), language: 'zh-CN' }
+  const r = render(s, { ...INITIAL_UI, menu: true, expanded: { 'sec:calls': true, 'sec:log': true } }, now)
+  assert.ok(r.header.includes('>当前</button>'))
+  assert.ok(r.header.includes('>全部</button>'))
+  assert.ok(r.header.includes('退出演示模式'))
+  assert.ok(r.alerts.includes('等你处理'))
+  assert.ok(r.alerts.includes('请求运行 <code>Bash</code>'))
+  assert.ok(r.agents.includes('运行中'))
+  assert.ok(r.agents.includes('上下文'))
+  assert.ok(r.agents.includes('本轮'))
+  assert.ok(r.agents.includes('子 Agent'))
+  assert.ok(r.agents.includes('后台'))
+  assert.ok(r.remote.includes('远程控制'))
+  assert.ok(r.gate.includes('工具调用'))
+  assert.ok(r.log.includes('活动'))
+  assert.ok(r.footer.includes('在 GitHub 上加星'))
+  // What is left in Latin letters is names, data and markup: none of the English chrome survives.
+  const html = Object.values(r).join('')
+  for (const en of ['Needs you', 'Working', 'Idle', 'Context', 'This turn', 'Last turn', 'Subagents', 'Background', 'Tool calls', 'Activity', 'Show all', 'Go to', 'Star on GitHub', 'Remote Control', 'wants', ' running', ' scheduled'])
+    assert.ok(!html.includes(en), `"${en}" is still English`)
+})
+
+test('the language follows Orca on Auto, and the setting beats Orca', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  assert.ok(render(s, INITIAL_UI, now, 'zh-CN').header.includes('>全部</button>'))
+  assert.ok(render(s, INITIAL_UI, now, 'en-US').header.includes('>All</button>'))
+  assert.ok(render(s, INITIAL_UI, now).header.includes('>All</button>'))
+  assert.ok(render({ ...s, language: 'en' }, INITIAL_UI, now, 'zh-CN').header.includes('>All</button>'))
+  const empty = render({ ...EMPTY_SNAPSHOT, note: 'noAgents', language: 'zh-CN' }, INITIAL_UI, now)
+  assert.ok(empty.agents.includes('这个工作区还没有 Agent'))
+  assert.ok(empty.agents.includes('试试演示'))
+})
+
+test('a card without a transcript says why: waiting for one, or no reader for this agent', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  const bare = { source: 'orca-only' as const, model: null, costUsd: null, ctxWindow: 0, turn: null, lastTurn: null }
+  s.agents[0] = { ...s.agents[0], ...bare, agentKind: 'codex', hasAdapter: true }
+  s.agents[1] = { ...s.agents[1], ...bare, agentKind: 'gemini', hasAdapter: false }
+  const r = render(s, INITIAL_UI, now)
+  assert.equal((r.agents.match(/Waiting for its transcript…/g) ?? []).length, 1)
+  assert.equal((r.agents.match(/no transcript reader for this agent yet/g) ?? []).length, 1)
+  assert.ok(r.agents.includes('codex'))
+  assert.ok(!r.agents.includes('Claude Code transcripts'))
+  // A snapshot from before adapters said which agents they read: Claude Code was the one.
+  s.agents[0] = { ...s.agents[0], agentKind: 'claude', hasAdapter: undefined }
+  assert.equal((render(s, INITIAL_UI, now).agents.match(/Waiting for its transcript…/g) ?? []).length, 1)
+})
+
+test('a transcript that cannot be decoded says so instead of waiting forever', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  s.agents[0] = { ...s.agents[0], source: 'orca-only', agentKind: 'dsh', hasAdapter: true, undecodable: true, model: null, costUsd: null, ctxWindow: 0, turn: null, lastTurn: null }
+  const r = render(s, INITIAL_UI, now)
+  assert.ok(r.agents.includes('cannot decode it here'))
+  assert.ok(!r.agents.includes('Waiting for its transcript…'))
+})
+
+test('a working agent whose transcript went still is marked quiet; an idle one is not', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  const working = s.agents.findIndex((a) => a.state === 'working')
+  s.agents[working] = { ...s.agents[working], quietSince: now - 5 * 60_000 }
+  let r = render(s, INITIAL_UI, now)
+  assert.ok(r.agents.includes(`quiet <span data-since="${now - 5 * 60_000}">5m00s</span>`))
+  assert.ok(r.agents.includes('may be running a long command'))
+  assert.ok(render({ ...s, language: 'zh-CN' }, INITIAL_UI, now).agents.includes('</span> 无动静'))
+  s.agents[working] = { ...s.agents[working], state: 'done' }
+  r = render(s, { ...INITIAL_UI, expanded: { ['car:' + s.agents[working].key]: true } }, now)
+  assert.ok(!r.agents.includes('quiet <span'))
+})
+
+test('an agent that reports its own window: the gauge and its tooltip use it; no usage, no gauge', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  const i = s.agents.findIndex((a) => a.state === 'working')
+  s.agents[i] = { ...s.agents[i], agentKind: 'codex', model: 'gpt-6.2-sol', costUsd: null, ctxTokens: 118_750, ctxWindow: 475_000, ctxModelWindow: 475_000, ctxBasis: 'agent', compactions: 0, cacheHitPct: null }
+  let r = render(s, INITIAL_UI, now)
+  assert.ok(r.agents.includes('119k of the 475k window the agent reports'))
+  assert.ok(r.agents.includes('>25%<'))
+  assert.ok(r.agents.includes('gpt-6.2-sol'))
+  s.agents[i] = { ...s.agents[i], agentKind: 'dsh', model: 'deepseek-v4', ctxTokens: 0, ctxWindow: 0 }
+  r = render(s, INITIAL_UI, now)
+  assert.ok(r.agents.includes('deepseek-v4'))
+  const card = r.agents.slice(r.agents.indexOf('deepseek-v4'))
+  assert.ok(!card.slice(0, card.indexOf('</article>')).includes('class="ctx"'))
+})
+
+test('translated text is escaped where it lands in an attribute', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  const html = Object.values(render(s, { ...INITIAL_UI, menu: true }, now)).join('')
+  // "this transcript's format", "Claude Code's status line": an apostrophe must not end a title.
+  assert.ok(!/title="[^"]*'[^"]*"/.test(html))
 })

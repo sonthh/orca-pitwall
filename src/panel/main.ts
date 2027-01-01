@@ -3,6 +3,7 @@
 import '../shared/protocol'
 import { fmtDuration, fmtUntil } from '../shared/format'
 import { EMPTY_SNAPSHOT, type Scope, type Snapshot, type ToolFamily } from '../shared/types'
+import { resolveLocale, strings } from '../shared/i18n'
 import { isClaudeSessionUrl } from '../shared/links'
 import { INITIAL_UI, REPO_URL, render, sectionOpen, type Rendered, type UiState } from './render'
 import { CSS } from './styles'
@@ -29,6 +30,15 @@ function writeOnly(key: string | null): void {
   }
 }
 let loaded = false
+
+/** Orca's own language; the Language setting's Auto follows it. */
+function appLocale(): string {
+  try {
+    return typeof orca.locale === 'string' ? orca.locale : ''
+  } catch {
+    return ''
+  }
+}
 const parts: Record<keyof Rendered, HTMLElement> = {} as Record<keyof Rendered, HTMLElement>
 const last: Partial<Rendered> = {}
 
@@ -56,10 +66,10 @@ function mountShell(): void {
 
 function draw(): void {
   if (!loaded) {
-    parts.agents.innerHTML = '<div class="muted small" style="padding:20px 4px">Loading…</div>'
+    parts.agents.innerHTML = `<div class="muted small" style="padding:20px 4px">${strings(resolveLocale(snap.language, appLocale())).loading}</div>`
     return
   }
-  const out = render(snap, ui, Date.now())
+  const out = render(snap, ui, Date.now(), appLocale())
   // A redraw replaces the markup; keep keyboard focus on the same control.
   const active = document.activeElement as HTMLElement | null
   // Only while the panel has focus: restoring it otherwise would pull typing away from the terminal.
@@ -193,6 +203,8 @@ function onClick(e: MouseEvent): void {
 
 mountShell()
 draw()
+// The worker writes the status bar and cannot ask Orca for its language: tell it, before the first snapshot.
+if (appLocale()) void request(() => orca.plugin.request('pitwall.locale', { locale: appLocale() }))
 orca.plugin.on('pitwall.snapshot', (s) => accept(s))
 void request(() => orca.plugin.request('pitwall.snapshot')).then((s) => s && accept(s))
 setInterval(tickClocks, 1000)

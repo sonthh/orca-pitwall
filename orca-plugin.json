@@ -124,14 +124,14 @@
       {
         "key": "showCost",
         "title": "Show estimated cost",
-        "description": "API list price of the tokens in the transcript. On a Claude subscription this is what the same work would cost on the API, not what you pay.",
+        "description": "API list price of the tokens in a Claude Code transcript. On a Claude subscription this is what the same work would cost on the API, not what you pay. Other agents show no cost.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "contextWindow",
         "title": "Context gauge measures against",
-        "description": "auto: Claude Code's auto-compact window when you set one (modelSettings.<model>.autoCompactWindow), else the model's window.",
+        "description": "For Claude Code. auto: its auto-compact window when you set one (modelSettings.<model>.autoCompactWindow), else the model's window. Codex reports its own window, which is always used.",
         "type": "string",
         "default": "auto",
         "enum": [
@@ -154,12 +154,45 @@
         "default": true
       },
       {
+        "key": "language",
+        "title": "Language",
+        "description": "The panel and status bar language. Auto follows Orca's own language.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "en",
+          "zh-CN"
+        ],
+        "enumLabels": [
+          "Auto",
+          "English",
+          "简体中文"
+        ]
+      },
+      {
         "key": "claudeConfigDir",
         "title": "Claude Code config folder",
         "description": "Where Claude Code keeps projects/ and settings.json. Empty: $CLAUDE_CONFIG_DIR, else ~/.claude.",
         "type": "string",
         "default": "",
         "placeholder": "~/.claude"
+      },
+      {
+        "key": "codexHome",
+        "title": "Codex folder",
+        "description": "Where Codex keeps sessions/. Empty: $CODEX_HOME, else ~/.codex.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.codex"
+      },
+      {
+        "key": "dshHome",
+        "title": "DeepSeek Harness folder",
+        "description": "Where DeepSeek Harness keeps sessions/. Empty: $DSH_HOME, else ~/.dsh.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.dsh"
       }
     ]
   }

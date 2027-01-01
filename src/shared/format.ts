@@ -54,11 +54,11 @@ export function fmtUntil(ms: number): string {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-/** A local clock time, 24-hour: 14:05 today, else Nov 16 09:39. */
-export function fmtClock(at: number, now: number): string {
+/** A local clock time, 24-hour: 14:05 today, else Nov 16 09:39 (the day as `monthDay` writes it, when given). */
+export function fmtClock(at: number, now: number, monthDay: (month: number, day: number) => string = (m, d) => `${MONTHS[m]} ${d}`): string {
   const d = new Date(at)
   const n = new Date(now)
   const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
   const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()
-  return sameDay ? hm : `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}`
+  return sameDay ? hm : `${monthDay(d.getMonth(), d.getDate())} ${hm}`
 }

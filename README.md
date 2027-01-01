@@ -5,7 +5,8 @@
 ![Pitwall: agents waiting on you, context, cost, subagents and every tool call, in Orca's right sidebar](docs/cover.png)
 
 Every agent you run in an Orca terminal gets a card: what it is doing, how full its context is, what it
-costs, which subagents it spawned, and every tool call it makes, as it happens. When an agent stops to ask
+costs, which subagents it spawned, and every tool call it makes, as it happens. Pitwall reads Claude Code,
+Codex and DeepSeek Harness sessions; [any other agent](#agents) still gets its state and tool calls. When an agent stops to ask
 you for permission, Pitwall puts it at the top so it never sits waiting unseen.
 
 <p align="center"><img src="docs/pitwall-demo.gif" width="360" alt="Pitwall in demo mode: an agent asks for permission, a working agent spawns subagents, its context fills and auto-compacts"></p>
@@ -31,6 +32,8 @@ Pitwall stays out of your terminal. It lives in the right sidebar, which you tog
 - **Status bar.** `1 asking · 2 working · RC 1 working · 1 bg · ctx 64% · $3.18` at a glance, amber when an agent needs you. `RC` counts Remote Control sessions at work.
 - **This workspace or all.** Follow the workspace you are in, or every agent in every workspace.
 - **One agent only.** Click ◎ on an agent to see just its card, tool calls and activity; asks from other agents still show. Show all brings the rest back.
+- **Quiet agents.** A working agent whose transcript has not grown for three minutes gets a `quiet 4m` mark: it may be running a long command, or be stuck on one.
+- **English and 简体中文.** The panel and the status bar follow Orca's language, or the one you pick in the settings.
 - **Demo mode.** A synthetic session that loops, for trying Pitwall before your agents run (menu ⋯ → Demo mode).
 
 Working agents get a card; idle ones fold into one line each with their context. Every row works from the keyboard (Tab, Enter). Tool calls and activity start folded. The panel uses Orca's theme colours and scrollbars, so it follows light and dark.
@@ -55,10 +58,12 @@ Pitwall reads; the one thing it changes is which terminal is in front, and only 
 | `agent:read` | Which agents run in which terminal, and their state (working, needs you, idle). |
 | `workspace:read` | Workspace names, branches and terminal titles, to label each card. |
 | `workspace:write` | Only to bring an agent's terminal to the front when you click Go to terminal or an agent row. Pitwall never creates, closes or types into a terminal. |
-| `storage:own` | Remembers whether demo mode is on. |
+| `storage:own` | Remembers whether demo mode is on, and which language Orca runs in (for the status bar). |
 | `settings:own` | Its own settings below. |
 | Tool hooks (`agent.tool.before` / `after`) | Sees each tool call as it starts and ends. It always lets the call through unchanged and never makes it wait. |
 | Files under `~/.claude` | Claude Code's session transcripts and `settings.json`, for model, tokens, cost, subagents, background work and the auto-compact window. |
+| Files under `~/.codex/sessions` | Codex's rollout transcripts, for model, effort, tokens, the context window, turns and tool calls. Nothing else under `~/.codex` is opened (not `auth.json`, not `config.toml`). |
+| Files under `~/.dsh/sessions` | DeepSeek Harness's session transcripts, for model, effort, turns and tool calls. |
 | `~/.claude/sessions/*.json` | The one small file Claude Code keeps per running session: which ones run Remote Control, their name, folder, busy or idle, and their claude.ai link. Only `<pid>.json` files are opened; the `*.key` files next to them are never read. Pitwall checks the pid is still running with `process.kill(pid, 0)`, which sends no signal and starts no process. |
 
 It never sends anything over the network, never starts a process, never types into a terminal and never
@@ -74,28 +79,60 @@ before they reach the screen, so a screenshot of Pitwall does not leak them.
 | Show cost | On | Turn off to hide every dollar figure. |
 | Context window | Auto | Auto uses your auto-compact window, else the model's. Or force 200k, 400k or 1M. |
 | Status bar | On | Show the summary in Orca's status bar. |
+| Language | Auto | Auto follows Orca's own language. Or pick English or 简体中文. |
 | Claude config folder | empty | Where Claude Code keeps its data. Empty means `$CLAUDE_CONFIG_DIR`, else `~/.claude`. |
+| Codex folder | empty | Where Codex keeps `sessions/`. Empty means `$CODEX_HOME`, else `~/.codex`. |
+| DeepSeek Harness folder | empty | Where DeepSeek Harness keeps `sessions/`. Empty means `$DSH_HOME`, else `~/.dsh`. |
+
+The Context window setting is for Claude Code. Codex reports the window of each session itself, and that is the one Pitwall uses.
 
 ## Agents
 
-Pitwall reads Claude Code transcripts today. Any other agent Orca knows about still gets a card with its
-state and its tool calls; the transcript-based numbers (context, cost, subagents) come as adapters for more
-agents are added. The worker keeps agent-specific code in `src/worker/claude/`, so an adapter for another
-agent is a sibling folder.
+Orca tells Pitwall which agents run and what state they are in, and passes every tool call through its hooks.
+That works for any agent. The rest of a card comes from the agent's own transcript, which Pitwall reads with
+one adapter per kind of agent:
+
+| Agent | Transcript | What its card shows |
+| --- | --- | --- |
+| Claude Code | `~/.claude/projects/<project>/<session>.jsonl` | Model, effort, context, cost, turns, subagents, background work, tool calls |
+| Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<session>.jsonl` | Model, effort, context against the window Codex reports, cache share, turns with tools, edits and errors, tool calls |
+| DeepSeek Harness | `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd` | Model, effort, turns with tools, edits and errors, tool calls |
+| Any other | none | State and tool calls, from Orca |
+
+What the Codex and DeepSeek Harness cards leave out, and why:
+
+- **No cost.** Both run on a plan, a key or a gateway Pitwall cannot price. An empty cost, not a guessed one.
+- **No context gauge for DeepSeek Harness.** Its transcript records the model and its window but no token counts, so there is nothing to measure. Codex records both.
+- **No subagents or background work.** Those are read for Claude Code only.
+- **Tool calls from the transcript arrive finished.** Codex writes a command once it has ended, so the list shows it with its outcome; a call still running shows when Orca's hook reports it.
+- **DeepSeek Harness was written from a description of its format**, and tested with invented sessions shaped like it, not against a real install. If its card stays on "Waiting for its transcript…", please open an issue.
+
+A transcript on another machine (an SSH workspace) is not read: the card says it is waiting for its transcript and keeps state and tool calls.
+
+The worker keeps each adapter in its own folder (`src/worker/claude/`, `codex/`, `dsh/`) behind one interface,
+`src/worker/adapter.ts`. An adapter for another agent is a new folder and one line in `src/worker/index.ts`.
+
+## Languages
+
+English and Simplified Chinese. The words live in one typed table, `src/shared/i18n.ts`; a new language is one
+more object of the same shape, and the compiler says what is missing. Not translated: tool names, the text of
+activity rows (written in the agent's own words), and what Orca itself draws from the plugin manifest (setting
+and command titles).
 
 ## About the numbers
 
 - **Cost** is what the session's tokens would cost at Anthropic's API list prices, including cache reads and
   5-minute and 1-hour cache writes. On a Pro or Max plan you do not pay this; read it as a size.
   A model Pitwall has no price for shows no cost rather than a wrong one.
-- **Context** is the size of the last request: its prompt (input, cache reads and cache writes) plus its output. After a compaction it starts from the compacted size.
+- **Context** is the size of the last request: its prompt (input, cache reads and cache writes) plus its output. After a compaction it starts from the compacted size. For Codex it is the last request's input and output tokens against the window Codex reports for the session.
   Its percentage is of your auto-compact window when you set one, so it shows how close the next compaction is. Claude
   Code's own status line divides by the model's window, so with a 400k auto-compact window on a 1M model, 212k shows
   as 53% in Pitwall and 21% there. The tooltip names the window used.
 - **No partial numbers.** A long transcript takes a few seconds to read after Orca or Pitwall starts. Until it is read to the end, its card says so and shows no context, cost or turn, and the totals wait too.
 - **Turns** start at a prompt, or at a slash command the model answers. Commands that run locally (`/model`, `/reload-plugins`) leave the last turn as it was.
 - **Background** comes from the transcript too: a shell or monitor is pending from the result that started it until Claude Code reports it finished, failed or stopped (or `TaskStop` ends it); a cron job until `CronDelete`, its one run, or its expiry; the wakeup until it runs, is replaced or is stopped. After a compaction, Claude Code lists the tasks still running and Pitwall drops any shell missing from that list. The next run is the time Claude Code reported, which includes the few minutes it shifts each job by; later runs keep that shift. Claude Code runs schedules only while the agent is idle: past its time while the agent works, a job shows **due**; past its time while the agent has sat idle for 20 minutes, the session is not running it any more and it leaves the list. Shells, the wakeup and cron jobs (unless durable) live in the Claude Code process, so they end when it exits: when the session is resumed, Claude Code reports its shells stopped, and a SessionStart hook, if you have one, tells Pitwall the rest are gone; without one, a schedule leaves the list once the idle rule above applies. Background agents show under Subagents; a subagent's own background shells are not tracked.
-- **Format changes.** Claude Code's transcript format is not documented. When a transcript has many rows and none Pitwall understands, its card says so instead of showing zeros.
+- **Quiet** compares the clock with the last time the transcript (or a subagent's) grew. A long build or test run writes nothing until it ends, so quiet is a prompt to look, not a verdict. Agents without an adapter have no transcript to judge by and never show it.
+- **Format changes.** No agent documents its transcript format. When a transcript has many rows and none Pitwall understands, its card says so instead of showing zeros. A DeepSeek Harness transcript is a series of zstd frames; on an Orca whose Node cannot decode zstd the card says it cannot decode it.
 - **Remote Control sessions** outside Orca have known limits:
   - No **Needs you** alert: Claude Code's session file says only busy or idle, not that a session waits on a permission prompt. Any other status shows as unknown.
   - Their tool calls come from the transcript, so they show a few seconds after Orca's hooks would show them.
@@ -120,9 +157,11 @@ again and approve the new fingerprint. `orca plugin shot <key> --panel pitwall` 
 
 ```
 src/
-  shared/      snapshot types, panel/worker protocol, formatting
-  worker/      Orca events and hooks, tool call tracking, pricing, masking, demo
-    claude/    Claude Code transcripts (locate, tail, parse, subagents) and Remote Control session files
+  shared/      snapshot types, panel/worker protocol, formatting, the i18n table
+  worker/      Orca events and hooks, the adapter interface, tool call tracking, pricing, masking, demo
+    claude/    Claude Code transcripts (locate, parse, subagents, background) and Remote Control session files
+    codex/     Codex rollouts (locate, parse)
+    dsh/       DeepSeek Harness sessions (locate, zstd frames, parse)
   panel/       the sidebar page: pure render functions, styles, bootstrap
 test/          builders for synthetic transcript rows
 ```
