@@ -122,7 +122,12 @@ export class Pitwall {
     this.rollouts = new RolloutLocator(() => codexDir(this.codexHome))
     this.dshSessions = new DshLocator(() => dshDir(this.dshHome))
     this.agySessions = new AntigravityLocator(() => antigravityDir(this.antigravityHome))
-    this.remote = new RemoteSessions(this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }))
+    this.remote = new RemoteSessions(
+      this.gate,
+      (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }),
+      undefined,
+      (key) => this.forget(key)
+    )
     this.adapters = [
       { kinds: ['claude'], locator: this.locator, open: (id, key) => new ClaudeSession(id, key, this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text })) },
       { kinds: ['codex'], locator: this.rollouts, open: (id, key) => new CodexSession(id, key, this.sinks(key)) },
@@ -324,7 +329,8 @@ export class Pitwall {
           else this.chatWorkspaces.delete(w.id)
         }
         if (!agents.length) continue
-        const tl = await call<{ terminals: { id: string; title?: string }[] }>('terminal.list', { workspaceId: w.id }, { terminals: [] })
+        // Titles only: without them the cards keep the names they have.
+        const tl = (await host.call('terminal.list' as never, { workspaceId: w.id } as never).catch(() => ({ terminals: [] }))) as { terminals: { id: string; title?: string }[] }
         const titles = new Map(tl.terminals.map((t) => [t.id, t.title ?? '']))
         for (const a of agents) this.upsert(a, w.id, w.name, w.branch, seen, titles)
       }
@@ -350,8 +356,10 @@ export class Pitwall {
    * workspace inactive, so only asking tells: the ones known to have a chat, and the next few others in turn.
    */
   private chatCandidates<W extends { id: string }>(idle: W[]): W[] {
-    const known = idle.filter((w) => this.chatWorkspaces.has(w.id))
-    const others = idle.filter((w) => !this.chatWorkspaces.has(w.id))
+    // One with an agent on the board counts as known: it may just have closed its last terminal.
+    const has = new Set([...this.chatWorkspaces, ...[...this.tracked.values()].map((t) => t.workspaceId)])
+    const known = idle.filter((w) => has.has(w.id))
+    const others = idle.filter((w) => !has.has(w.id))
     const first = this.chatProbe < 0
     const from = first || this.chatProbe >= others.length ? 0 : this.chatProbe
     const next = others.slice(from, from + (first ? CHAT_PROBES_FIRST : CHAT_PROBES))
@@ -404,7 +412,7 @@ export class Pitwall {
       const prior = a.terminalId ? this.byTerminal.get(a.terminalId) : undefined
       if (prior && prior !== key) {
         this.tracked.delete(prior)
-        this.gate.forget(prior)
+        this.forget(prior)
       }
       t = {
         key,
@@ -433,6 +441,7 @@ export class Pitwall {
     }
     if (a.terminalId) this.byTerminal.set(a.terminalId, key)
     t.title = cleanTitle(a.task?.title) ?? cleanTitle(a.terminalId ? titles.get(a.terminalId) : null) ?? cleanTitle(a.title) ?? t.title
+    t.workspaceId = workspaceId ?? t.workspaceId
     t.workspaceName = workspaceName || t.workspaceName
     t.branch = branch ?? t.branch
     if (t.state !== a.state) this.setState(t, a.state, a.stateStartedAt || Date.now())

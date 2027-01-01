@@ -147,6 +147,8 @@ export class Gate {
   private drop(id: string): void {
     this.entries.delete(id)
     this.hookOnly.delete(id)
+    // A result still to come must not look for this entry: the call may be listed anew under its own id.
+    for (const [own, hook] of this.alias) if (hook === id) this.alias.delete(own)
   }
 
   /**

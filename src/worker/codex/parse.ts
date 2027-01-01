@@ -268,7 +268,7 @@ export class CodexParser implements SessionStats {
       name = `mcp__${str(item.server) || 'mcp'}__${str(item.tool) || 'tool'}`
       summary = summarizeTool(name, item.arguments)
       if (obj(item.result)?.isError === true) failed = true
-    } else if (type === 'Extension' && str(item.kind) === 'web.search') {
+    } else if (type === 'WebSearch' || (type === 'Extension' && str(item.kind) === 'web.search')) {
       name = 'web_search'
       summary = oneLine(mask(str(item.query) || str(obj(item.action)?.url)))
     } else if (type === 'ImageView') {

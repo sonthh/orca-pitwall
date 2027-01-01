@@ -92,3 +92,11 @@ test('the 501st recent call gets its result like any other', async () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a read that hangs does not hold up a second caller', async () => {
+  const { root, session } = setup()
+  void session.poll({ find: () => new Promise<string>(() => {}) })
+  session.retry()
+  assert.equal(await session.poll({ find: async () => null }), false)
+  rmSync(root, { recursive: true, force: true })
+})

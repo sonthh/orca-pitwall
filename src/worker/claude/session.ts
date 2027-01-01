@@ -27,7 +27,7 @@ export class ClaudeSession implements TranscriptReader {
   private polls = 0
   private lastLookup = 0
   private misses = 0
-  private polling: Promise<boolean> | null = null
+  private polling = false
   private spawnsSeen = -1
 
   constructor(
@@ -68,12 +68,18 @@ export class ClaudeSession implements TranscriptReader {
   }
 
   /** Reads what was appended since the last poll. Returns true when anything changed. */
-  /** One read at a time: a second caller gets the one under way, or two would feed the same parser. */
-  poll(locator: SessionLocator): Promise<boolean> {
-    this.polling ??= this.read(locator).finally(() => {
-      this.polling = null
-    })
-    return this.polling
+  /**
+   * One read at a time, or two would feed the same parser. A second caller is not made to wait: a read
+   * that hangs (a dead network mount) must not hold up the agents after this one.
+   */
+  async poll(locator: SessionLocator): Promise<boolean> {
+    if (this.polling) return false
+    this.polling = true
+    try {
+      return await this.read(locator)
+    } finally {
+      this.polling = false
+    }
   }
 
   private async read(locator: SessionLocator): Promise<boolean> {

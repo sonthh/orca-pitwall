@@ -109,3 +109,14 @@ test('parallel calls are matched by what they run, and one that waited on the pe
   g.transcriptUse('s:a', { id: 'x3', name: 'shell', summary: 'make deploy', at: 50_000 }, false, true)
   assert.equal(g.size, 3)
 })
+
+test('a call matched to a hook, forgotten and listed again still gets its own result', () => {
+  const g = new Gate()
+  const use = { id: 'x1', name: 'shell', summary: 'npm test', at: 10_000 }
+  g.before('s:a', { callId: 'h1', tool: 'Bash', input: { command: 'npm test' } }, 10_000)
+  g.transcriptUse('s:a', use, false, true)
+  g.forget('s:a')
+  g.transcriptUse('s:a', use, false, true)
+  g.transcriptResult('x1', { isError: true, denied: false, at: 12_000 })
+  assert.deepEqual(g.list().map((e) => e.state), ['error'])
+})

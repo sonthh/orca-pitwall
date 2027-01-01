@@ -187,3 +187,9 @@ test('a context size restated after a compaction moves the gauge without countin
   assert.equal(p.ctxTokens, 12_000)
   assert.equal(p.requests, 1)
 })
+
+test('a web search item of older Codex counts like the newer kind', () => {
+  const { p, uses } = parse([c.taskStarted(0), JSON.stringify({ timestamp: new Date(c.codexMs(1)).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'WebSearch', id: 'ws', query: 'rate limits', action: { type: 'search' } } } })])
+  assert.equal(p.turnView()!.tools, 1)
+  assert.equal(uses[0].name, 'web_search')
+})

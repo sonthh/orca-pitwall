@@ -315,7 +315,10 @@ test('a workspace that does not answer keeps its own agents, and only those', as
         if (id && id === down) throw new Error('unavailable')
         return { agents: id === 'live' ? agentsInLive : id === 'chat' ? [{ terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: null }] : [] }
       },
-      'terminal.list': { terminals: [], truncated: false },
+      'terminal.list': () => {
+        // Titles only: failing must not keep ended agents on the board.
+        throw new Error('unavailable')
+      },
       'statusBar.update': {}
     }
   })
