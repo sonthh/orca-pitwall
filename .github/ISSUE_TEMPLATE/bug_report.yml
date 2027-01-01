@@ -33,7 +33,7 @@ body:
   - type: input
     id: claude
     attributes:
-      label: Claude Code version (`claude --version`)
+      label: Agent and version (`claude --version`, `codex --version`, …)
     validations:
       required: true
   - type: input

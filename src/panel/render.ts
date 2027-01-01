@@ -2,6 +2,7 @@
 // so it runs in Node tests. Every value from the snapshot goes through esc().
 import { fmtClock, fmtDuration, fmtTokens, fmtUntil, fmtUsd, modelLabel, pct } from '../shared/format'
 import { isClaudeSessionUrl } from '../shared/links'
+import { EN, resolveLocale, strings, type Strings } from '../shared/i18n'
 import { VERSION } from '../shared/version'
 import type { AgentView, BackgroundView, GateEntry, LogEntry, Snapshot, SubagentView, ToolFamily, TurnView } from '../shared/types'
 
@@ -23,7 +24,9 @@ export function esc(v: unknown): string {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 }
 
-const STATE_LABEL: Record<string, string> = { working: 'Working', blocked: 'Needs you', waiting: 'Waiting', done: 'Idle', unknown: '' }
+function stateLabel(state: string, t: Strings): string {
+  return ({ working: t.working, blocked: t.needsYou, waiting: t.waiting, done: t.idle, unknown: '' } as Record<string, string>)[state] ?? state
+}
 const SECTION_DEFAULT: Record<string, boolean> = { idle: true, remote: true, calls: false, log: false }
 
 function since(at: number, now: number): string {
@@ -38,22 +41,18 @@ function until(at: number, now: number): string {
   return `<span data-until="${at}">${esc(fmtUntil(at - now))}</span>`
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
-
 function isLive(a: AgentView): boolean {
   return a.state === 'working' || a.state === 'blocked'
 }
 
-function goButton(s: Snapshot, key: string, label: string, cls = 'go'): string {
+function goButton(s: Snapshot, key: string, label: string, t: Strings, cls = 'go'): string {
   const a = s.agents.find((x) => x.key === key)
-  return a?.canFocus ? `<button class="${cls}" data-action="focus" data-key="${esc(key)}" title="Bring its terminal to the front">${label}</button>` : ''
+  return a?.canFocus ? `<button class="${cls}" data-action="focus" data-key="${esc(key)}" title="${esc(t.goTip)}">${esc(label)}</button>` : ''
 }
 
-function nameOf(s: Snapshot, key: string): string {
+function nameOf(s: Snapshot, key: string, t: Strings): string {
   const a = s.agents.find((x) => x.key === key) ?? s.remote.find((x) => x.key === key)
-  return a ? a.title || a.workspaceName : 'An agent'
+  return a ? a.title || a.workspaceName : t.anAgent
 }
 
 export function sectionOpen(ui: UiState, name: string): boolean {
@@ -85,41 +84,41 @@ function ctxTone(p: number): string {
   return p >= 90 ? 'bad' : p >= 75 ? 'warn' : ''
 }
 
-export function renderHeader(s: Snapshot, ui: UiState): string {
+export function renderHeader(s: Snapshot, ui: UiState, t: Strings = EN): string {
   const scope = s.scope
   const count = (st: string) => s.agents.filter((a) => a.state === st).length
   const parts = [
-    count('blocked') ? `<span class="sum warn">${count('blocked')} need you</span>` : '',
-    count('working') ? `<span class="sum run">${count('working')} working</span>` : '',
-    s.agents.length - count('blocked') - count('working') ? `<span class="sum">${s.agents.length - count('blocked') - count('working')} idle</span>` : '',
-    s.agents.some((a) => a.unseen) ? `<span class="sum new" title="Finished while you were elsewhere">${s.agents.filter((a) => a.unseen).length} new</span>` : ''
+    count('blocked') ? `<span class="sum warn">${esc(t.needYouCount(count('blocked')))}</span>` : '',
+    count('working') ? `<span class="sum run">${esc(t.workingCount(count('working')))}</span>` : '',
+    s.agents.length - count('blocked') - count('working') ? `<span class="sum">${esc(t.idleCount(s.agents.length - count('blocked') - count('working')))}</span>` : '',
+    s.agents.some((a) => a.unseen) ? `<span class="sum new" title="${esc(t.newTip)}">${esc(t.newCount(s.agents.filter((a) => a.unseen).length))}</span>` : ''
   ].filter(Boolean)
   // A transcript still being read would make the total a partial sum.
   const total = s.agents.some((a) => a.loading) ? 0 : s.agents.reduce((n, a) => n + (a.costUsd ?? 0), 0)
   const only = ui.only ? s.agents.find((a) => a.key === ui.only) : null
   return `<header class="top">
-  <span class="title">Pitwall</span>${s.demo ? '<span class="badge">Demo</span>' : ''}
-  <div class="seg" role="group" aria-label="Show agents from">
-    <button data-action="scope" data-scope="focused" class="${scope === 'focused' ? 'on' : ''}" title="Agents in the focused workspace">This</button>
-    <button data-action="scope" data-scope="all" class="${scope === 'all' ? 'on' : ''}" title="Agents in every workspace">All</button>
+  <span class="title">Pitwall</span>${s.demo ? `<span class="badge">${esc(t.demoBadge)}</span>` : ''}
+  <div class="seg" role="group" aria-label="${esc(t.scopeGroup)}">
+    <button data-action="scope" data-scope="focused" class="${scope === 'focused' ? 'on' : ''}" title="${esc(t.scopeThisTip)}">${esc(t.scopeThis)}</button>
+    <button data-action="scope" data-scope="all" class="${scope === 'all' ? 'on' : ''}" title="${esc(t.scopeAllTip)}">${esc(t.scopeAll)}</button>
   </div>
-  <button class="icon" data-action="menu" aria-label="More" title="More">⋯</button>
+  <button class="icon" data-action="menu" aria-label="${esc(t.more)}" title="${esc(t.more)}">⋯</button>
   ${
     ui.menu
       ? `<div class="menu" role="menu">
-    <button role="menuitem" data-action="demo">${s.demo ? 'Leave demo mode' : 'Demo mode'}</button>
-    <button role="menuitem" data-action="reset">Clear tool calls and activity</button>
+    <button role="menuitem" data-action="demo">${esc(s.demo ? t.leaveDemo : t.demoMode)}</button>
+    <button role="menuitem" data-action="reset">${esc(t.clearCalls)}</button>
     <div class="menu-sep" role="separator"></div>
-    <button role="menuitem" data-action="github" title="${REPO_URL}">★ Star Pitwall on GitHub</button>
+    <button role="menuitem" data-action="github" title="${REPO_URL}">${esc(t.starMenu)}</button>
   </div>`
       : ''
   }
 </header>
 ${
   only
-    ? `<div class="only-bar"><span class="ell">Only <b>${esc(only.title || only.workspaceName)}</b></span><button class="chip-btn" data-action="only" data-key="" title="Show every agent">Show all ×</button></div>`
+    ? `<div class="only-bar"><span class="ell">${t.onlyAgent(esc(only.title || only.workspaceName))}</span><button class="chip-btn" data-action="only" data-key="" title="${esc(t.showAllAgentsTip)}">${esc(t.showAllAgents)}</button></div>`
     : parts.length
-      ? `<div class="summary">${parts.join('')}${s.showCost && total > 0 ? `<span class="sum right" title="API list price of all sessions shown">${esc(fmtUsd(total))}</span>` : ''}</div>`
+      ? `<div class="summary">${parts.join('')}${s.showCost && total > 0 ? `<span class="sum right" title="${esc(t.totalCostTip)}">${esc(fmtUsd(total))}</span>` : ''}</div>`
       : ''
 }`
 }
@@ -127,7 +126,7 @@ ${
 /** Context share at which a working agent gets a heads-up to compact. */
 const CTX_ALERT = 90
 
-export function renderAlerts(s: Snapshot, now: number): string {
+export function renderAlerts(s: Snapshot, now: number, t: Strings = EN): string {
   const asking = s.gate.filter((g) => g.state === 'asking')
   const blockedAgents = s.agents.filter((a) => a.state === 'blocked' && !asking.some((g) => g.agentKey === a.key))
   // A working agent close to its window is about to compact and lose detail: say so while there is time.
@@ -136,58 +135,60 @@ export function renderAlerts(s: Snapshot, now: number): string {
   const rows = [
     ...asking.map(
       (g) =>
-        `<div class="alert"><div class="row"><span class="badge-warn">Needs you</span><span class="ell"><b>${esc(nameOf(s, g.agentKey))}</b> wants <code>${esc(g.tool)}</code></span><span class="right sub-t">${since(g.at, now)}</span></div>${g.summary ? `<div class="what" title="${esc(g.summary)}">${esc(g.summary)}</div>` : ''}<div class="alert-foot"><span class="hint">Answer in its terminal.</span>${goButton(s, g.agentKey, 'Go to terminal ↗')}</div></div>`
+        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.wants(esc(nameOf(s, g.agentKey, t)), `<code>${esc(g.tool)}</code>`)}</span><span class="right sub-t">${since(g.at, now)}</span></div>${g.summary ? `<div class="what" title="${esc(g.summary)}">${esc(g.summary)}</div>` : ''}<div class="alert-foot"><span class="hint">${esc(s.agents.find((a) => a.key === g.agentKey)?.inChat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, g.agentKey, t.goToTerminal, t)}</div></div>`
     ),
     ...blockedAgents.map(
       (a) =>
-        `<div class="alert"><div class="row"><span class="badge-warn">Needs you</span><span class="ell"><b>${esc(a.title || a.workspaceName)}</b> is waiting for you</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">Answer in its terminal.</span>${goButton(s, a.key, 'Go to terminal ↗')}</div></div>`
+        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.waitsForYou(esc(a.title || a.workspaceName))}</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">${esc(a.inChat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, a.key, t.goToTerminal, t)}</div></div>`
     ),
     ...full.map(
       (a) =>
-        `<div class="alert soft"><div class="row"><span class="pill ${ctxTone(ctxPct(a)!)}">Context ${Math.round(ctxPct(a)!)}%</span><span class="ell"><b>${esc(a.title || a.workspaceName)}</b> will compact soon</span></div><div class="alert-foot"><span class="hint">Run <code>/compact</code> at a good stopping point to keep what matters.</span>${goButton(s, a.key, 'Go ↗', 'go soft')}</div></div>`
+        `<div class="alert soft"><div class="row"><span class="pill ${ctxTone(ctxPct(a)!)}">${esc(t.contextPct(Math.round(ctxPct(a)!)))}</span><span class="ell">${t.willCompact(esc(a.title || a.workspaceName))}</span></div><div class="alert-foot"><span class="hint">${t.compactHint}</span>${goButton(s, a.key, t.go, t, 'go soft')}</div></div>`
     )
   ]
   return `<section class="alerts" aria-live="polite">${rows.join('')}</section>`
 }
 
-function ctxBlock(a: AgentView): string {
+function ctxBlock(a: AgentView, t: Strings): string {
   const p = ctxPct(a)
   if (p === null) return ''
   const tone = ctxTone(p)
   const of =
     a.ctxBasis === 'compact'
-      ? `the ${fmtTokens(a.ctxWindow)} auto-compact window (model window ${fmtTokens(a.ctxModelWindow)}; Claude Code's status line counts against the model window)`
+      ? t.ofCompactWindow(fmtTokens(a.ctxWindow), fmtTokens(a.ctxModelWindow))
       : a.ctxBasis === 'setting'
-        ? `${fmtTokens(a.ctxWindow)}, the Context window setting${a.ctxModelWindow && a.ctxModelWindow !== a.ctxWindow ? ` (model window ${fmtTokens(a.ctxModelWindow)})` : ''}`
-        : `the ${fmtTokens(a.ctxWindow)} model window`
-  const tip = `${fmtTokens(a.ctxTokens)} of ${of}${a.compactions ? `, compacted ${a.compactions}×` : ''}${a.cacheHitPct !== null ? `, ${Math.round(a.cacheHitPct)}% of the latest prompt from cache` : ''}`
+        ? t.ofSetting(fmtTokens(a.ctxWindow), a.ctxModelWindow && a.ctxModelWindow !== a.ctxWindow ? fmtTokens(a.ctxModelWindow) : null)
+        : a.ctxBasis === 'agent'
+          ? t.ofReportedWindow(fmtTokens(a.ctxWindow))
+          : t.ofModelWindow(fmtTokens(a.ctxWindow))
+  const tip = [t.ctxTip(fmtTokens(a.ctxTokens), of), a.compactions ? t.compacted(a.compactions) : '', a.cacheHitPct !== null ? t.fromCache(Math.round(a.cacheHitPct)) : ''].filter(Boolean).join(', ')
   return `<div class="ctx" title="${esc(tip)}">
-  <div class="ctx-line"><span class="sub-t">Context</span><span class="ctx-num ${tone}">${Math.round(p)}%</span><span class="muted ell">${esc(fmtTokens(a.ctxTokens))} / ${esc(fmtTokens(a.ctxWindow!))}${a.compactions ? ` · compacted ${a.compactions}×` : ''}</span></div>
+  <div class="ctx-line"><span class="sub-t">${esc(t.context)}</span><span class="ctx-num ${tone}">${Math.round(p)}%</span><span class="muted ell">${esc(fmtTokens(a.ctxTokens))} / ${esc(fmtTokens(a.ctxWindow!))}${a.compactions ? ` · ${esc(t.compacted(a.compactions))}` : ''}</span></div>
   <div class="meter${tone ? ' ' + tone : ''}"><i style="width:${Math.min(100, p).toFixed(1)}%"></i></div>
 </div>`
 }
 
-function turnBlock(t: TurnView | null, last: boolean, showCost: boolean, now: number, a?: AgentView, ui?: UiState): string {
-  if (!t) return ''
+function turnBlock(turn: TurnView | null, last: boolean, showCost: boolean, now: number, t: Strings, a?: AgentView, ui?: UiState): string {
+  if (!turn) return ''
   const bits = [
-    plural(t.tools, 'tool'),
-    t.edits ? plural(t.edits, 'edit') : '',
-    t.agents
+    esc(t.tools(turn.tools)),
+    turn.edits ? esc(t.edits(turn.edits)) : '',
+    turn.agents
       ? a && ui && !ui.expanded['sub:' + a.key] && !a.subagents.some((x) => x.status === 'running')
-        ? `<button class="link inline" data-action="expand" data-key-x="sub:${esc(a.key)}" title="List them">${plural(t.agents, 'subagent')}</button>`
-        : plural(t.agents, 'subagent')
+        ? `<button class="link inline" data-action="expand" data-key-x="sub:${esc(a.key)}" title="${esc(t.listThem)}">${esc(t.subagentsCount(turn.agents))}</button>`
+        : esc(t.subagentsCount(turn.agents))
       : '',
-    t.errors ? `<span class="bad-t">${plural(t.errors, 'error')}</span>` : '',
-    showCost && t.costUsd !== null && t.costUsd >= 0.005 ? esc(fmtUsd(t.costUsd)) : ''
+    turn.errors ? `<span class="bad-t">${esc(t.errors(turn.errors))}</span>` : '',
+    showCost && turn.costUsd !== null && turn.costUsd >= 0.005 ? esc(fmtUsd(turn.costUsd)) : ''
   ].filter(Boolean)
-  const when = t.endedAt ? esc(fmtDuration(t.endedAt - t.startedAt)) : since(t.startedAt, now)
+  const when = turn.endedAt ? esc(fmtDuration(turn.endedAt - turn.startedAt)) : since(turn.startedAt, now)
   return `<div class="block">
-  ${t.prompt ? `<div class="prompt" title="${esc(t.prompt)}">${esc(t.prompt)}</div>` : ''}
-  <div class="sub-t small">${last ? 'Last turn' : 'This turn'} ${when} · ${bits.join(' · ')}</div>
+  ${turn.prompt ? `<div class="prompt" title="${esc(turn.prompt)}">${esc(turn.prompt)}</div>` : ''}
+  <div class="sub-t small">${esc(last ? t.lastTurn : t.thisTurn)} ${when} · ${bits.join(' · ')}</div>
 </div>`
 }
 
-function subagentBlock(a: AgentView, ui: UiState, now: number): string {
+function subagentBlock(a: AgentView, ui: UiState, now: number, t: Strings): string {
   const subs = a.subagents
   if (!subs.length) return ''
   const all = !!ui.expanded['sub:' + a.key]
@@ -196,11 +197,11 @@ function subagentBlock(a: AgentView, ui: UiState, now: number): string {
   if (!running.length && !all) return ''
   const recent = subs.filter((x) => x.status !== 'running' && now - (x.endedAt ?? now) < 30 * 60 * 1000)
   const shown = all ? subs : [...running, ...recent.slice(-Math.max(0, 3 - running.length))]
-  const less = all && !running.length ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">Hide</button>` : ''
+  const less = all && !running.length ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">${esc(t.hide)}</button>` : ''
   const total = Math.max(a.subagentTotal, subs.length)
   const rows = shown
     .map((x: SubagentView) => {
-      const info = [`${x.type}: ${x.task}`, `${modelLabel(x.model)} · ${x.steps} steps · ${fmtTokens(x.ctxTokens)} context`, x.lastTools.length ? 'last: ' + x.lastTools.join(', ') : ''].filter(Boolean).join('\n')
+      const info = [`${x.type}: ${x.task}`, t.subTip(modelLabel(x.model), x.steps, fmtTokens(x.ctxTokens)), x.lastTools.length ? t.lastTools(x.lastTools.join(', ')) : ''].filter(Boolean).join('\n')
       const time = x.status === 'running' ? since(x.startedAt, now) : esc(fmtDuration((x.endedAt ?? now) - x.startedAt))
       const mark = x.status === 'running' ? '<span class="dot run"></span>' : x.status === 'error' ? '<span class="mark bad-t">✗</span>' : '<span class="mark ok-t">✓</span>'
       return `<div class="item" title="${esc(info)}">${mark}<span class="ell"><b class="w5">${esc(x.type)}</b> <span class="sub-t">${esc(x.task)}</span></span><span class="muted">${time}</span></div>`
@@ -208,11 +209,11 @@ function subagentBlock(a: AgentView, ui: UiState, now: number): string {
     .join('')
   const more =
     subs.length > shown.length
-      ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">Show all ${subs.length}</button>`
+      ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">${esc(t.showAll(subs.length))}</button>`
       : all && subs.length > 3
-        ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">Show fewer</button>`
+        ? `<button class="link" data-action="expand" data-key-x="sub:${esc(a.key)}">${esc(t.showFewer)}</button>`
         : ''
-  return `<div class="block"><div class="block-title">Subagents <span class="muted">${running.length ? `${running.length} running · ` : ''}${total} this session</span></div>${rows}${less || more}</div>`
+  return `<div class="block"><div class="block-title">${esc(t.subagents)} <span class="muted">${running.length ? `${esc(t.runningCount(running.length))} · ` : ''}${esc(t.thisSession(total))}</span></div>${rows}${less || more}</div>`
 }
 
 const BG_MARK: Record<BackgroundView['kind'], string> = {
@@ -228,15 +229,14 @@ function isRunning(x: BackgroundView): boolean {
 }
 
 /** Right-hand side of a background row: how long it has run, or when it runs next. */
-function bgWhen(x: BackgroundView, now: number): string {
+function bgWhen(x: BackgroundView, now: number, t: Strings): string {
   if (isRunning(x)) return x.startedAt !== null ? since(x.startedAt, now) : ''
-  if (x.overdue) return '<span class="warn-t">due</span>'
+  if (x.overdue) return `<span class="warn-t">${esc(t.due)}</span>`
   if (x.dueAt === null) return ''
-  if (x.dueAt <= now) return 'now'
+  if (x.dueAt <= now) return esc(t.now)
   // The clock time it runs at; today's also say how long until then.
-  const clock = esc(fmtClock(x.dueAt, now))
-  return isToday(x.dueAt, now) ? `${clock} · in ${until(x.dueAt, now)}` : clock
-  return ''
+  const clock = esc(fmtClock(x.dueAt, now, t.monthDay))
+  return isToday(x.dueAt, now) ? `${clock} · ${t.inTime(until(x.dueAt, now))}` : clock
 }
 
 function isToday(at: number, now: number): boolean {
@@ -244,15 +244,16 @@ function isToday(at: number, now: number): boolean {
 }
 
 /** Plain-text detail for a background row's tooltip. */
-export function bgTip(x: BackgroundView, now: number): string {
+export function bgTip(x: BackgroundView, now: number, t: Strings = EN): string {
+  const clock = (at: number) => fmtClock(at, now, t.monthDay)
   const lines = [`${BG_WORD[x.kind]}: ${x.label}`]
-  if (x.kind === 'shell') lines.push(x.startedAt !== null ? `Running since ${fmtClock(x.startedAt, now)}` : 'Running')
-  if (x.kind === 'monitor') lines.push(`Watching${x.startedAt !== null ? ' since ' + fmtClock(x.startedAt, now) : ''}${x.endsAt !== null ? ', stops by ' + fmtClock(x.endsAt, now) : ''}`)
+  if (x.kind === 'shell') lines.push(x.startedAt !== null ? t.runningSince(clock(x.startedAt)) : t.running)
+  if (x.kind === 'monitor') lines.push(t.watching(x.startedAt !== null ? clock(x.startedAt) : null, x.endsAt !== null ? clock(x.endsAt) : null))
   if (x.kind === 'cron' || x.kind === 'wakeup') {
-    const sched = x.kind === 'wakeup' ? '/loop wakeup' : x.recurring ? x.schedule ?? 'Recurring' : `Once${x.schedule ? ' (' + x.schedule + ')' : ''}`
-    const next = x.overdue ? 'due now, runs once the agent is idle' : x.dueAt !== null ? `${x.recurring ? 'next' : 'at'} ${fmtClock(x.dueAt, now)}` : ''
+    const sched = x.kind === 'wakeup' ? t.loopWakeup : x.recurring ? x.schedule ?? t.recurring : t.once(x.schedule)
+    const next = x.overdue ? t.dueNow : x.dueAt !== null ? (x.recurring ? t.nextAt(clock(x.dueAt)) : t.at(clock(x.dueAt))) : ''
     lines.push([sched, next].filter(Boolean).join(' · '))
-    if (x.kind === 'cron' && x.recurring && x.endsAt !== null) lines.push(`Expires ${fmtClock(x.endsAt, now)}`)
+    if (x.kind === 'cron' && x.recurring && x.endsAt !== null) lines.push(t.expires(clock(x.endsAt)))
   }
   if (x.detail) lines.push(x.detail)
   return lines.join('\n')
@@ -260,37 +261,39 @@ export function bgTip(x: BackgroundView, now: number): string {
 
 const BG_SHOWN = 4
 
-function backgroundBlock(a: AgentView, ui: UiState, now: number): string {
+function backgroundBlock(a: AgentView, ui: UiState, now: number, t: Strings): string {
   const list = a.background
   if (!list.length) return ''
   const all = !!ui.expanded['bg:' + a.key]
   const { running, scheduled } = a.backgroundCount
   const unsent = running + scheduled - list.length
-  const head = [running ? `${running} running` : '', scheduled ? `${scheduled} scheduled` : ''].filter(Boolean).join(' · ')
+  const head = [running ? t.runningCount(running) : '', scheduled ? t.scheduledCount(scheduled) : ''].filter(Boolean).map(esc).join(' · ')
   const shown = all ? list : list.slice(0, BG_SHOWN)
   const more =
     list.length > BG_SHOWN
-      ? `<button class="link" data-action="expand" data-key-x="bg:${esc(a.key)}">${all ? 'Show fewer' : `Show all ${a.backgroundCount.running + a.backgroundCount.scheduled}`}</button>`
+      ? `<button class="link" data-action="expand" data-key-x="bg:${esc(a.key)}">${esc(all ? t.showFewer : t.showAll(a.backgroundCount.running + a.backgroundCount.scheduled))}</button>`
       : ''
   const rows = shown
-    .map((x) => `<div class="item bg-row" title="${esc(bgTip(x, now))}">${BG_MARK[x.kind]}<span class="ell"><b class="w5">${BG_WORD[x.kind]}</b> <span class="sub-t">${esc(x.label)}</span></span><span class="muted">${bgWhen(x, now)}</span></div>`)
+    .map((x) => `<div class="item bg-row" title="${esc(bgTip(x, now, t))}">${BG_MARK[x.kind]}<span class="ell"><b class="w5">${BG_WORD[x.kind]}</b> <span class="sub-t">${esc(x.label)}</span></span><span class="muted">${bgWhen(x, now, t)}</span></div>`)
     .join('')
-  const rest = all && unsent > 0 ? `<div class="muted small">${unsent} more not listed</div>` : ''
-  return `<div class="block"><div class="block-title">Background <span class="muted">${head}</span></div>${rows}${rest}${more}</div>`
+  const rest = all && unsent > 0 ? `<div class="muted small">${esc(t.moreNotListed(unsent))}</div>` : ''
+  return `<div class="block"><div class="block-title">${esc(t.background)} <span class="muted">${head}</span></div>${rows}${rest}${more}</div>`
 }
 
 /** One pill on an idle row: when the next schedule runs, else how many run in the background. */
-function bgPill(a: AgentView, now: number): string {
+function bgPill(a: AgentView, now: number, t: Strings): string {
   const list = a.background
   if (!list.length) return ''
-  const tip = list.map((x) => bgTip(x, now).split('\n').slice(0, 2).join(' · ')).join('\n')
+  const tip = list.map((x) => bgTip(x, now, t).split('\n').slice(0, 2).join(' · ')).join('\n')
   const next = list.find((x) => !isRunning(x) && (x.overdue || x.dueAt !== null))
   const running = a.backgroundCount.running
-  const text = next ? `◷ ${next.overdue ? 'due' : next.dueAt! <= now ? 'now' : until(next.dueAt!, now)}` : running ? `▶ ${running}` : `◷ ${list.length}`
+  const text = next ? `◷ ${next.overdue ? esc(t.due) : next.dueAt! <= now ? esc(t.now) : until(next.dueAt!, now)}` : running ? `▶ ${running}` : `◷ ${list.length}`
   return `<span class="pill${next?.overdue ? ' warn' : ''}" title="${esc(tip)}">${text}</span>`
 }
 
-const STATE_WORD: Record<GateEntry['state'], string> = { running: 'running', asking: 'asking you', ok: 'done', error: 'failed', denied: 'denied' }
+function stateWord(state: GateEntry['state'], t: Strings): string {
+  return { running: t.callRunning, asking: t.callAsking, ok: t.callOk, error: t.callError, denied: t.callDenied }[state]
+}
 const STATE_ICON: Record<GateEntry['state'], string> = { running: '•', asking: '?', ok: '✓', error: '✗', denied: '⊘' }
 
 /** File calls lead with the file name, so a narrow panel cuts the folder, not the name. */
@@ -299,179 +302,183 @@ function callText(e: GateEntry): string {
   return m ? `${esc(m[2])} <span class="muted">${esc(m[1].replace(/\/$/, ''))}</span>` : esc(e.summary)
 }
 
-function callRow(e: GateEntry, now: number, who: string | null): string {
-  const tip = `${e.tool}${e.summary ? ': ' + e.summary : ''} (${STATE_WORD[e.state]}${e.sub ? ', subagent' : ''}${who ? ', ' + who : ''})`
+function callRow(e: GateEntry, now: number, who: string | null, t: Strings): string {
+  const tip = `${e.tool}${e.summary ? ': ' + e.summary : ''} (${stateWord(e.state, t)}${e.sub ? ', ' + t.bySubagent : ''}${who ? ', ' + who : ''})`
   return `<div class="call s-${e.state}" title="${esc(tip)}"><span class="ico">${STATE_ICON[e.state]}</span><code>${esc(e.tool)}</code><span class="sub-t ell">${callText(e)}</span><span class="muted">${ago(e.at, now)}</span></div>`
 }
 
-function recentCalls(a: AgentView, s: Snapshot, now: number): string {
+function recentCalls(a: AgentView, s: Snapshot, now: number, t: Strings): string {
   const mine = s.gate.filter((g) => g.agentKey === a.key).slice(-4).reverse()
   if (!mine.length) return ''
-  return `<div class="block"><div class="block-title">Recent tool calls</div>${mine.map((e) => callRow(e, now, null)).join('')}</div>`
+  return `<div class="block"><div class="block-title">${esc(t.recentCalls)}</div>${mine.map((e) => callRow(e, now, null, t)).join('')}</div>`
 }
 
-function stateBadge(a: AgentView, now: number): string {
-  const label = a.remote && a.state === 'unknown' ? 'Unknown' : STATE_LABEL[a.state] ?? a.state
+function stateBadge(a: AgentView, now: number, t: Strings): string {
+  const label = a.remote && a.state === 'unknown' ? t.unknown : stateLabel(a.state, t)
   return `<span class="state ${esc(a.state)}">${esc(label)} ${since(a.stateSince, now)}</span>`
 }
 
-function onlyButton(a: AgentView, ui: UiState): string {
-  if (ui.only === a.key || a.remote) return ''
-  return `<button class="icon small-icon" data-action="only" data-key="${esc(a.key)}" title="Show only this agent" aria-label="Show only this agent">◎</button>`
+/** A working agent whose transcript has gone still: what tells "busy" from "maybe stuck". */
+function quietPill(a: AgentView, now: number, t: Strings): string {
+  if (!a.quietSince || a.state !== 'working') return ''
+  return `<span class="pill warn quiet" title="${esc(t.quietTip)}">${t.quiet(`<span data-quiet="${a.quietSince}">${esc(fmtUntil(now - a.quietSince))}</span>`)}</span>`
 }
 
-function agentCard(a: AgentView, s: Snapshot, ui: UiState, now: number, collapsible: boolean): string {
+function onlyButton(a: AgentView, ui: UiState, t: Strings): string {
+  if (ui.only === a.key || a.remote) return ''
+  return `<button class="icon small-icon" data-action="only" data-key="${esc(a.key)}" title="${esc(t.showOnlyThis)}" aria-label="${esc(t.showOnlyThis)}">◎</button>`
+}
+
+function agentCard(a: AgentView, s: Snapshot, ui: UiState, now: number, collapsible: boolean, t: Strings): string {
   const name = a.title || a.workspaceName
   const second = a.remote ? a.remote.project : s.scope === 'all' ? a.workspaceName : a.branch
   const meta = [a.model ? modelLabel(a.model) : a.agentKind, a.effort ?? '', s.showCost && a.costUsd !== null ? fmtUsd(a.costUsd) : ''].filter(Boolean)
-  const head = `<div class="card-head${collapsible ? ' clickable' : ''}"${collapsible ? ` data-action="expand" data-key-x="car:${esc(a.key)}" title="Collapse" tabindex="0" role="button"` : ''}>
+  const head = `<div class="card-head${collapsible ? ' clickable' : ''}"${collapsible ? ` data-action="expand" data-key-x="car:${esc(a.key)}" title="${esc(t.collapse)}" tabindex="0" role="button"` : ''}>
     <div class="name clamp" title="${esc(name)}">${collapsible ? '<span class="chev">▾</span>' : ''}${esc(name)}</div>
-    <div class="row sub-t small">${stateBadge(a, now)}<span class="ell">${[second && second !== name ? second : '', ...meta].filter(Boolean).map(esc).join(' · ')}</span></div>
+    <div class="row sub-t small">${stateBadge(a, now, t)}${quietPill(a, now, t)}<span class="ell">${[second && second !== name ? second : '', ...meta].filter(Boolean).map(esc).join(' · ')}</span></div>
   </div>`
-  const unknown = a.formatUnknown
-    ? `<div class="block small bad-t">Pitwall does not recognise this transcript's format, so context, cost and turns may be missing. Update Pitwall.</div>`
-    : ''
+  const unknown = a.formatUnknown ? `<div class="block small bad-t">${esc(t.unknownFormat)}</div>` : a.undecodable ? `<div class="block small bad-t">${esc(t.undecodable)}</div>` : ''
+  // Without a transcript: still being read, expected but not here yet, or from an agent Pitwall cannot read.
+  const waiting = a.loading ? t.readingTranscript : a.undecodable ? '' : a.noSession ? t.chatOnly : (a.hasAdapter ?? a.agentKind === 'claude') ? t.waitingForTranscript : t.orcaOnly
   const body =
     unknown +
     (a.source === 'transcript'
-      ? [ctxBlock(a), turnBlock(a.turn, false, s.showCost, now, a, ui) || turnBlock(a.lastTurn, true, s.showCost, now, a, ui), subagentBlock(a, ui, now), backgroundBlock(a, ui, now), recentCalls(a, s, now)].join('')
-      : `<div class="block sub-t small">${a.loading ? 'Reading its transcript…' : a.agentKind === 'claude' ? 'Waiting for its transcript…' : 'State and tool calls only: Pitwall reads Claude Code transcripts today.'}</div>${recentCalls(a, s, now)}`) +
-    (a.remote ? remoteFoot(a, now) : '')
-  return `<article class="agent card ${esc(a.state)}"><div class="card-tools">${a.canFocus ? `<button class="icon small-icon" data-action="focus" data-key="${esc(a.key)}" title="Go to its terminal" aria-label="Go to its terminal">↗</button>` : ''}${onlyButton(a, ui)}${collapsible ? `<button class="icon small-icon" data-action="expand" data-key-x="car:${esc(a.key)}" title="Close details" aria-label="Close details">×</button>` : ''}</div>${head}${body}</article>`
+      ? [ctxBlock(a, t), turnBlock(a.turn, false, s.showCost, now, t, a, ui) || turnBlock(a.lastTurn, true, s.showCost, now, t, a, ui), subagentBlock(a, ui, now, t), backgroundBlock(a, ui, now, t), recentCalls(a, s, now, t)].join('')
+      : `${waiting ? `<div class="block sub-t small">${esc(waiting)}</div>` : ''}${recentCalls(a, s, now, t)}`) +
+    (a.remote ? remoteFoot(a, now, t) : '')
+  return `<article class="agent card ${esc(a.state)}"><div class="card-tools">${a.canFocus ? `<button class="icon small-icon" data-action="focus" data-key="${esc(a.key)}" title="${esc(t.goToItsTerminal)}" aria-label="${esc(t.goToItsTerminal)}">↗</button>` : ''}${onlyButton(a, ui, t)}${collapsible ? `<button class="icon small-icon" data-action="expand" data-key-x="car:${esc(a.key)}" title="${esc(t.closeDetails)}" aria-label="${esc(t.closeDetails)}">×</button>` : ''}</div>${head}${body}</article>`
 }
 
 /** The way out of a Remote Control card: where it runs, when it was last active, and its page on claude.ai. */
-function remoteFoot(a: AgentView, now: number): string {
+function remoteFoot(a: AgentView, now: number, t: Strings): string {
   const r = a.remote!
-  return `<div class="block rc-foot"><span class="sub-t small ell" title="${esc(r.cwd)}">Last active ${ago(r.updatedAt, now)} ago</span>${openButton(a, '↗ Open on claude.ai', 'go soft')}</div>`
+  return `<div class="block rc-foot"><span class="sub-t small ell" title="${esc(r.cwd)}">${t.lastActive(ago(r.updatedAt, now))}</span>${openButton(a, t.openOnClaude, 'go soft', t)}</div>`
 }
 
 /** Opens the session's claude.ai page; only for a URL that passes the check. */
-function openButton(a: AgentView, label: string, cls: string): string {
+function openButton(a: AgentView, label: string, cls: string, t: Strings): string {
   if (!a.remote || !isClaudeSessionUrl(a.remote.url)) return ''
-  return `<button class="${cls}" data-action="open-remote" data-key="${esc(a.key)}" title="Open this session on claude.ai">${label}</button>`
+  return `<button class="${cls}" data-action="open-remote" data-key="${esc(a.key)}" title="${esc(t.openOnClaudeTip)}">${esc(label)}</button>`
 }
 
-const RC_WORD: Record<string, string> = { working: 'Working', done: 'Idle' }
-
 /** One Remote Control session, two lines: name and project, then its state and latest prompt. */
-function remoteRow(a: AgentView, s: Snapshot, now: number): string {
+function remoteRow(a: AgentView, s: Snapshot, now: number, t: Strings): string {
   const r = a.remote!
   const p = ctxPct(a)
   const prompt = a.turn?.prompt || a.lastTurn?.prompt || ''
-  const word = RC_WORD[a.state] ?? 'Unknown'
-  const detail = a.loading ? 'reading its transcript…' : prompt
+  const word = a.state === 'working' ? t.working : a.state === 'done' ? t.idle : t.unknown
+  const detail = a.loading ? t.readingTranscript : prompt
   const meta = [
-    p !== null ? `<span class="pill ${ctxTone(p)}" title="Context ${esc(fmtTokens(a.ctxTokens))} / ${esc(fmtTokens(a.ctxWindow))}">${Math.round(p)}%</span>` : '',
-    s.showCost && a.costUsd !== null ? `<span class="muted small" title="API list price of this session">${esc(fmtUsd(a.costUsd))}</span>` : ''
+    p !== null ? `<span class="pill ${ctxTone(p)}" title="${esc(t.ctxPillTip(fmtTokens(a.ctxTokens), fmtTokens(a.ctxWindow)))}">${Math.round(p)}%</span>` : '',
+    s.showCost && a.costUsd !== null ? `<span class="muted small" title="${esc(t.sessionCostTip)}">${esc(fmtUsd(a.costUsd))}</span>` : ''
   ].join('')
-  return `<article class="agent line rc ${esc(a.state)}" data-action="expand" data-key-x="car:${esc(a.key)}" title="Show details" tabindex="0" role="button" aria-expanded="false">
+  return `<article class="agent line rc ${esc(a.state)}" data-action="expand" data-key-x="car:${esc(a.key)}" title="${esc(t.showDetails)}" tabindex="0" role="button" aria-expanded="false">
   <span class="chev">▸</span>
   <span class="rc-top">${a.state === 'working' ? '<span class="dot run"></span>' : ''}<span class="name">${esc(r.name)}</span> <span class="muted">${esc(r.project)}</span></span>
-  <span class="muted time" title="Last activity">${ago(r.updatedAt, now)}</span>
-  <span class="rc-go">${openButton(a, '↗', 'icon go-icon')}</span>
-  <span class="rc-sub sub-t small"${prompt ? ` title="${esc(prompt)}"` : ''}><span class="rc-state ${esc(a.state)}">${word}</span>${detail ? ` · ${esc(detail)}` : ''}</span>
+  <span class="muted time" title="${esc(t.lastActivity)}">${ago(r.updatedAt, now)}</span>
+  <span class="rc-go">${openButton(a, '↗', 'icon go-icon', t)}</span>
+  <span class="rc-sub sub-t small"${prompt ? ` title="${esc(prompt)}"` : ''}><span class="rc-state ${esc(a.state)}">${esc(word)}</span>${detail ? ` · ${esc(detail)}` : ''}</span>
   <span class="rc-meta">${meta}</span>
 </article>`
 }
 
 /** Claude Code Remote Control sessions running outside Orca on this machine. Hidden while one agent is picked. */
-export function renderRemote(s: Snapshot, ui: UiState, now: number): string {
+export function renderRemote(s: Snapshot, ui: UiState, now: number, t: Strings = EN): string {
   if (!s.remote.length || onlyOne(s, ui)) return ''
   const working = s.remote.filter((a) => a.state === 'working').length
-  const head = sectionHead('remote', 'Remote Control', `${working ? `${working} working · ` : ''}${s.remote.length}`, ui)
+  const head = sectionHead('remote', t.remoteControl, `${working ? `${esc(t.workingLead(working))} · ` : ''}${s.remote.length}`, ui)
   if (!sectionOpen(ui, 'remote')) return `<section class="sec rc-sec">${head}</section>`
-  const rows = s.remote.map((a) => (ui.expanded['car:' + a.key] ? `<div class="inline-card">${agentCard(a, s, ui, now, true)}</div>` : remoteRow(a, s, now))).join('')
-  const note = s.remoteNote ? `<div class="muted small rc-note">${esc(s.remoteNote)}</div>` : ''
+  const rows = s.remote.map((a) => (ui.expanded['car:' + a.key] ? `<div class="inline-card">${agentCard(a, s, ui, now, true, t)}</div>` : remoteRow(a, s, now, t))).join('')
+  const note = s.remoteNote ? `<div class="muted small rc-note">${esc(t.remoteEveryFolder)}</div>` : ''
   return `<section class="sec rc-sec">${head}<div class="lines">${note}${rows}</div></section>`
 }
 
-function idleRow(a: AgentView, s: Snapshot, ui: UiState, now: number): string {
+function idleRow(a: AgentView, s: Snapshot, ui: UiState, now: number, t: Strings): string {
   const name = a.title || a.workspaceName
   const p = ctxPct(a)
   const tone = p === null ? '' : ctxTone(p)
   const second = s.scope === 'all' ? a.workspaceName : null
   // The whole row opens its details in place (like the section heads); going to the terminal is its own
   // always-visible button, so a click never switches tabs by surprise.
-  return `<article class="agent line ${esc(a.state)}" data-action="expand" data-key-x="car:${esc(a.key)}" title="Show details" tabindex="0" role="button" aria-expanded="false">
-  <span class="chev">▸</span>${a.unseen ? '<span class="new-dot" title="Finished while you were elsewhere" aria-label="new"></span>' : ''}
+  return `<article class="agent line ${esc(a.state)}" data-action="expand" data-key-x="car:${esc(a.key)}" title="${esc(t.showDetails)}" tabindex="0" role="button" aria-expanded="false">
+  <span class="chev">▸</span>${a.unseen ? `<span class="new-dot" title="${esc(t.newTip)}" aria-label="${esc(t.newLabel)}"></span>` : ''}
   <span class="ell"><span class="name">${esc(name)}</span>${second && second !== name ? ` <span class="muted">${esc(second)}</span>` : ''}</span>
-  <span class="hover-tools">${onlyButton(a, ui)}</span>
-  ${bgPill(a, now)}
-  ${p !== null ? `<span class="pill ${tone}" title="Context ${esc(fmtTokens(a.ctxTokens))} / ${esc(fmtTokens(a.ctxWindow!))}">${Math.round(p)}%</span>` : ''}
+  <span class="hover-tools">${onlyButton(a, ui, t)}</span>
+  ${bgPill(a, now, t)}
+  ${p !== null ? `<span class="pill ${tone}" title="${esc(t.ctxPillTip(fmtTokens(a.ctxTokens), fmtTokens(a.ctxWindow!)))}">${Math.round(p)}%</span>` : ''}
   <span class="muted time">${since(a.stateSince, now)}</span>
-  ${a.canFocus ? `<button class="icon go-icon" data-action="focus" data-key="${esc(a.key)}" title="Go to its terminal" aria-label="Go to its terminal">↗</button>` : ''}
+  ${a.canFocus ? `<button class="icon go-icon" data-action="focus" data-key="${esc(a.key)}" title="${esc(t.goToItsTerminal)}" aria-label="${esc(t.goToItsTerminal)}">↗</button>` : ''}
 </article>`
 }
 
-export function renderAgent(a: AgentView, s: Snapshot, ui: UiState, now: number): string {
-  if (isLive(a)) return agentCard(a, s, ui, now, false)
-  if (ui.expanded['car:' + a.key] || ui.only === a.key) return agentCard(a, s, ui, now, ui.only !== a.key)
-  return idleRow(a, s, ui, now)
+export function renderAgent(a: AgentView, s: Snapshot, ui: UiState, now: number, t: Strings = EN): string {
+  if (isLive(a)) return agentCard(a, s, ui, now, false, t)
+  if (ui.expanded['car:' + a.key] || ui.only === a.key) return agentCard(a, s, ui, now, ui.only !== a.key, t)
+  return idleRow(a, s, ui, now, t)
 }
 
 function sectionHead(name: string, title: string, extra: string, ui: UiState): string {
   const open = sectionOpen(ui, name)
-  return `<button class="sec-head" data-action="expand" data-key-x="sec:${name}" aria-expanded="${open}"><span class="chev">${open ? '▾' : '▸'}</span><span class="sec-title">${title}</span><span class="right sub-t small">${extra}</span></button>`
+  return `<button class="sec-head" data-action="expand" data-key-x="sec:${name}" aria-expanded="${open}"><span class="chev">${open ? '▾' : '▸'}</span><span class="sec-title">${esc(title)}</span><span class="right sub-t small">${extra}</span></button>`
 }
 
-export function renderAgents(s: Snapshot, ui: UiState, now: number): string {
+export function renderAgents(s: Snapshot, ui: UiState, now: number, t: Strings = EN): string {
   // With Remote Control sessions below, a line is enough; the full welcome is for an empty panel.
-  if (!s.agents.length) return s.remote.length ? `<section class="empty slim"><div class="sub-t small">${esc(s.note ?? 'No agents in Orca terminals.')}</div></section>` : renderEmpty(s)
+  if (!s.agents.length) return s.remote.length ? `<section class="empty slim"><div class="sub-t small">${esc(s.note ? t[s.note] : t.noTerminalAgents)}</div></section>` : renderEmpty(s, t)
   const shown = visibleAgents(s, ui)
   const active = shown.filter((a) => isLive(a) || ui.only === a.key)
   // Just finished and not looked at first, then the most recent: the list answers "what needs a look?".
   const idle = shown.filter((a) => !active.includes(a)).sort((x, y) => Number(y.unseen) - Number(x.unseen) || y.stateSince - x.stateSince)
-  const cards = active.map((a) => renderAgent(a, s, ui, now)).join('')
+  const cards = active.map((a) => renderAgent(a, s, ui, now, t)).join('')
   // An opened idle agent stays where it was in the list, so the reader does not lose their place.
   const idleList = idle.length
-    ? `<section class="sec">${sectionHead('idle', 'Idle', String(idle.length), ui)}${sectionOpen(ui, 'idle') ? `<div class="lines">${idle.map((a) => (ui.expanded['car:' + a.key] ? `<div class="inline-card">${agentCard(a, s, ui, now, true)}</div>` : idleRow(a, s, ui, now))).join('')}</div>` : ''}</section>`
+    ? `<section class="sec">${sectionHead('idle', t.idle, String(idle.length), ui)}${sectionOpen(ui, 'idle') ? `<div class="lines">${idle.map((a) => (ui.expanded['car:' + a.key] ? `<div class="inline-card">${agentCard(a, s, ui, now, true, t)}</div>` : idleRow(a, s, ui, now, t))).join('')}</div>` : ''}</section>`
     : ''
   return `${cards ? `<div class="cards">${cards}</div>` : ''}${idleList}`
 }
 
 const FAMILIES: ToolFamily[] = ['file', 'shell', 'web', 'mcp', 'agent', 'other']
 
-export function renderGate(s: Snapshot, ui: UiState, now: number): string {
+export function renderGate(s: Snapshot, ui: UiState, now: number, t: Strings = EN): string {
   const keys = shownKeys(s, ui)
   const g = s.gate.filter((e) => keys.has(e.agentKey) || !s.agents.some((a) => a.key === e.agentKey) && !ui.only)
   if (!g.length) return ''
   const counts = { running: 0, asking: 0, ok: 0, error: 0, denied: 0 }
   for (const e of g) counts[e.state]++
   const tally = [
-    counts.running ? `${counts.running} running` : '',
-    counts.asking ? `${counts.asking} asking` : '',
-    counts.ok ? `${counts.ok} done` : '',
-    counts.error ? `<span class="bad-t">${counts.error} failed</span>` : '',
-    counts.denied ? `<span class="bad-t">${counts.denied} denied</span>` : ''
+    counts.running ? esc(t.runningCount(counts.running)) : '',
+    counts.asking ? esc(t.askingCount(counts.asking)) : '',
+    counts.ok ? esc(t.doneCount(counts.ok)) : '',
+    counts.error ? `<span class="bad-t">${esc(t.failedCount(counts.error))}</span>` : '',
+    counts.denied ? `<span class="bad-t">${esc(t.deniedCount(counts.denied))}</span>` : ''
   ]
     .filter(Boolean)
     .join(' · ')
-  const head = sectionHead('calls', 'Tool calls', tally, ui)
+  const head = sectionHead('calls', t.toolCalls, tally, ui)
   if (!sectionOpen(ui, 'calls')) return `<section class="sec gate">${head}</section>`
   const fams = FAMILIES.map((f) => ({ f, n: g.filter((e) => e.family === f).length }))
     .filter((x) => x.n)
-    .map((x) => `<button class="fam${ui.family === x.f ? ' on' : ''}" data-action="family" data-family="${x.f}" title="Only ${x.f} calls">${x.f} <span class="muted">${x.n}</span></button>`)
+    .map((x) => `<button class="fam${ui.family === x.f ? ' on' : ''}" data-action="family" data-family="${x.f}" title="${esc(t.onlyFamily(x.f))}">${x.f} <span class="muted">${x.n}</span></button>`)
     .join('')
   const multi = keys.size > 1
   const rows = g
     .filter((e) => !ui.family || e.family === ui.family)
     .slice(-10)
     .reverse()
-    .map((e) => callRow(e, now, multi ? nameOf(s, e.agentKey) : null))
+    .map((e) => callRow(e, now, multi ? nameOf(s, e.agentKey, t) : null, t))
     .join('')
   return `<section class="sec gate">${head}<div class="sec-body"><div class="fams">${fams}</div><div class="calls">${rows}</div></div></section>`
 }
 
 const LOG_ICON: Record<LogEntry['kind'], string> = { prompt: '›', spawn: '+', done: '✓', edit: '✎', error: '✗', denied: '⊘', asking: '?', compact: '↺', turn: '·' }
 
-export function renderLog(s: Snapshot, ui: UiState, now: number): string {
+export function renderLog(s: Snapshot, ui: UiState, now: number, t: Strings = EN): string {
   const keys = shownKeys(s, ui)
   // "Turn done" rows repeat what the cards already say; the activity list keeps the events.
   const log = s.log.filter((l) => l.kind !== 'turn' && (keys.has(l.agentKey) || (!ui.only && !s.agents.some((a) => a.key === l.agentKey))))
   if (!log.length) return ''
   const latest = log[log.length - 1]
-  const head = sectionHead('log', 'Activity', `latest ${ago(latest.at, now)} ago`, ui)
+  const head = sectionHead('log', t.activity, t.latest(ago(latest.at, now)), ui)
   if (!sectionOpen(ui, 'log')) return `<section class="sec log">${head}</section>`
   const multi = new Set(log.map((l) => l.agentKey)).size > 1
   let prev = ''
@@ -480,7 +487,7 @@ export function renderLog(s: Snapshot, ui: UiState, now: number): string {
     .reverse()
     .map((l) => {
       // In a mixed list the agent's name heads each run of its rows instead of repeating on every row.
-      const who = multi && l.agentKey !== prev ? `<div class="log-who sub-t ell">${esc(nameOf(s, l.agentKey))}</div>` : ''
+      const who = multi && l.agentKey !== prev ? `<div class="log-who sub-t ell">${esc(nameOf(s, l.agentKey, t))}</div>` : ''
       prev = l.agentKey
       return `${who}<div class="log-row k-${l.kind}"><span class="ico">${LOG_ICON[l.kind]}</span><span class="ell" title="${esc(l.text)}">${esc(l.text)}</span><span class="muted">${ago(l.at, now)}</span></div>`
     })
@@ -488,12 +495,12 @@ export function renderLog(s: Snapshot, ui: UiState, now: number): string {
   return `<section class="sec log">${head}<div class="sec-body">${rows}</div></section>`
 }
 
-export function renderEmpty(s: Snapshot): string {
+export function renderEmpty(s: Snapshot, t: Strings = EN): string {
   return `<section class="empty">
-  <div class="empty-title">${esc(s.note ?? 'No agents yet')}</div>
-  <p class="sub-t">Start Claude Code in an Orca terminal and it shows up here: context, cost, subagents, tool calls, and a heads-up when it needs you.</p>
-  <p class="muted small">Read-only. Nothing leaves your machine. <button class="quiet-link" data-action="github" title="${REPO_URL}">Pitwall on GitHub ↗</button></p>
-  <button class="primary" data-action="demo">Try the demo</button>
+  <div class="empty-title">${esc(s.note ? t[s.note] : t.noAgentsShort)}</div>
+  <p class="sub-t">${esc(t.emptyHelp)}</p>
+  <p class="muted small">${esc(t.readOnly)} <button class="quiet-link" data-action="github" title="${REPO_URL}">${esc(t.onGithub)}</button></p>
+  <button class="primary" data-action="demo">${esc(t.tryDemo)}</button>
 </section>`
 }
 
@@ -508,19 +515,21 @@ export interface Rendered {
 }
 
 /** A quiet line at the end of the panel, once there is something above it. */
-export function renderFooter(s: Snapshot): string {
+export function renderFooter(s: Snapshot, t: Strings = EN): string {
   if (!s.agents.length && !s.remote.length) return ''
-  return `<footer class="foot"><span class="ver">Pitwall ${esc(VERSION)}</span><span class="dot-sep">·</span><button class="quiet-link" data-action="github" title="Pitwall is free and open source: a star helps others find it">★ Star on GitHub</button></footer>`
+  return `<footer class="foot"><span class="ver">Pitwall ${esc(VERSION)}</span><span class="dot-sep">·</span><button class="quiet-link" data-action="github" title="${esc(t.starFooterTip)}">${esc(t.starFooter)}</button></footer>`
 }
 
-export function render(s: Snapshot, ui: UiState, now: number): Rendered {
+/** Draws every section in the language the Language setting names; `auto` follows `appLocale`, Orca's own language. */
+export function render(s: Snapshot, ui: UiState, now: number, appLocale?: string): Rendered {
+  const t = strings(resolveLocale(s.language, appLocale))
   return {
-    header: renderHeader(s, ui),
-    alerts: renderAlerts(s, now),
-    agents: renderAgents(s, ui, now),
-    remote: renderRemote(s, ui, now),
-    gate: renderGate(s, ui, now),
-    log: renderLog(s, ui, now),
-    footer: renderFooter(s)
+    header: renderHeader(s, ui, t),
+    alerts: renderAlerts(s, now, t),
+    agents: renderAgents(s, ui, now, t),
+    remote: renderRemote(s, ui, now, t),
+    gate: renderGate(s, ui, now, t),
+    log: renderLog(s, ui, now, t),
+    footer: renderFooter(s, t)
   }
 }

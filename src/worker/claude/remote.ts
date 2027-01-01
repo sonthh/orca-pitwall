@@ -135,7 +135,9 @@ export class RemoteSessions {
   constructor(
     private readonly gate: Gate,
     private readonly log: (e: ParserEvent & { agentKey: string }) => void,
-    private readonly alive: (pid: number) => boolean = (p) => isAlive(p)
+    private readonly alive: (pid: number) => boolean = (p) => isAlive(p),
+    /** A session left the list: its activity goes with its tool calls, or it would be listed twice when it returns. */
+    private readonly dropped: (key: string) => void = () => {}
   ) {}
 
   /**
@@ -173,6 +175,7 @@ export class RemoteSessions {
   drop(key: string): boolean {
     if (!this.entries.delete(key)) return false
     this.gate.forget(key)
+    this.dropped(key)
     return true
   }
 }

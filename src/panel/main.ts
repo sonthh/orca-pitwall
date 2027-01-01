@@ -3,6 +3,7 @@
 import '../shared/protocol'
 import { fmtDuration, fmtUntil } from '../shared/format'
 import { EMPTY_SNAPSHOT, type Scope, type Snapshot, type ToolFamily } from '../shared/types'
+import { resolveLocale, strings } from '../shared/i18n'
 import { isClaudeSessionUrl } from '../shared/links'
 import { INITIAL_UI, REPO_URL, render, sectionOpen, type Rendered, type UiState } from './render'
 import { CSS } from './styles'
@@ -29,6 +30,15 @@ function writeOnly(key: string | null): void {
   }
 }
 let loaded = false
+
+/** Orca's own language; the Language setting's Auto follows it. */
+function appLocale(): string {
+  try {
+    return typeof orca.locale === 'string' ? orca.locale : ''
+  } catch {
+    return ''
+  }
+}
 const parts: Record<keyof Rendered, HTMLElement> = {} as Record<keyof Rendered, HTMLElement>
 const last: Partial<Rendered> = {}
 
@@ -54,12 +64,23 @@ function mountShell(): void {
   })
 }
 
+let toldLocale = ''
+
+/** The worker writes the status bar and cannot ask Orca for its language: tell it, and again when it changes. */
+function tellLocale(): void {
+  const locale = appLocale()
+  if (!locale || locale === toldLocale) return
+  toldLocale = locale
+  void request(() => orca.plugin.request('pitwall.locale', { locale }))
+}
+
 function draw(): void {
+  tellLocale()
   if (!loaded) {
-    parts.agents.innerHTML = '<div class="muted small" style="padding:20px 4px">Loading…</div>'
+    parts.agents.innerHTML = `<div class="muted small" style="padding:20px 4px">${strings(resolveLocale(snap.language, appLocale())).loading}</div>`
     return
   }
-  const out = render(snap, ui, Date.now())
+  const out = render(snap, ui, Date.now(), appLocale())
   // A redraw replaces the markup; keep keyboard focus on the same control.
   const active = document.activeElement as HTMLElement | null
   // Only while the panel has focus: restoring it otherwise would pull typing away from the terminal.
@@ -95,6 +116,9 @@ function tickClocks(): void {
   })
   document.querySelectorAll<HTMLElement>('[data-ago]').forEach((el) => {
     el.textContent = fmtDuration(now - Number(el.dataset.ago))
+  })
+  document.querySelectorAll<HTMLElement>('[data-quiet]').forEach((el) => {
+    el.textContent = fmtUntil(now - Number(el.dataset.quiet))
   })
   document.querySelectorAll<HTMLElement>('[data-until]').forEach((el) => {
     el.textContent = fmtUntil(Number(el.dataset.until) - now)

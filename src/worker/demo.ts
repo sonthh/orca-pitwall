@@ -158,22 +158,23 @@ export function demoSnapshot(now: number, startedAt: number, showCost: boolean):
     branch: 'docs/api-reference',
     state: 'done',
     stateSince: at(-95),
-    source: 'orca-only',
+    source: 'transcript',
+    hasAdapter: true,
     formatUnknown: false,
     loading: false,
-    model: null,
-    effort: null,
-    ctxTokens: 0,
-    ctxWindow: 0,
-    ctxModelWindow: 0,
-    ctxBasis: 'model',
+    model: 'gpt-6.2-sol',
+    effort: 'medium',
+    ctxTokens: 61_000,
+    ctxWindow: 475_000,
+    ctxModelWindow: 475_000,
+    ctxBasis: 'agent',
     compactions: 0,
     costUsd: null,
-    outTokens: 0,
-    requests: 0,
-    cacheHitPct: null,
+    outTokens: 3_200,
+    requests: 9,
+    cacheHitPct: 92,
     turn: null,
-    lastTurn: null,
+    lastTurn: { startedAt: at(-260), endedAt: at(-95), prompt: 'Document the pagination parameters', tools: 7, edits: 2, errors: 0, agents: 0, costUsd: null },
     subagents: [],
     subagentTotal: 0,
     canFocus: false,
@@ -203,6 +204,8 @@ export function demoSnapshot(now: number, startedAt: number, showCost: boolean):
     workspaceName: info.project,
     branch: null,
     source: 'transcript',
+    ctxBasis: 'model',
+    lastTurn: null,
     unseen: false,
     ...over,
     remote: info
@@ -243,5 +246,5 @@ export function demoSnapshot(now: number, startedAt: number, showCost: boolean):
     { url: 'https://claude.ai/code/session_01DemoRemoteDocsSiteB2', name: 'docs-site-7c', project: 'docs-site', cwd: '/work/docs-site', updatedAt: at(-1_840) }
   )
   log.sort((a, b) => a.at - b.at)
-  return { v: 1, at: now, scope: 'all', demo: true, showCost, agents: [a1, a2, a3], gate, log: log.slice(-60), note: null, remote: [rc1, rc2], remoteNote: null }
+  return { v: 1, at: now, scope: 'all', demo: true, showCost, language: 'auto', agents: [a1, a2, a3], gate, log: log.slice(-60), note: null, remote: [rc1, rc2], remoteNote: null }
 }

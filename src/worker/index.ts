@@ -1,13 +1,21 @@
-// Pitwall's worker: follows every agent Orca runs, reads Claude Code transcripts as they grow,
-// records tool calls from Orca's hooks, and sends one snapshot to the open panels. Read-only:
+// Pitwall's worker: follows every agent Orca runs, reads their transcripts as they grow (one adapter
+// per kind of agent), records tool calls from Orca's hooks, and sends one snapshot to the open panels. Read-only:
 // hooks always pass, no network, no writes outside the plugin's own storage.
 import type { OrcaWorkerApi } from 'orca/worker'
 import '../shared/protocol'
 import { fmtUsd, pct } from '../shared/format'
+import { EN, resolveLocale, strings, type Strings } from '../shared/i18n'
 import type { AgentState, AgentView, BackgroundView, LogEntry, Scope, Snapshot, SubagentView, TurnView } from '../shared/types'
 import { claudeDir, compactSettings, TranscriptLocator, type CompactSettings } from './claude/files'
 import { isInside, RemoteSessions, type RemoteEntry, type RemoteSessionFile } from './claude/remote'
-import { ClaudeSession, turnView } from './claude/session'
+import { antigravityDir, AntigravityLocator } from './antigravity/files'
+import { AntigravitySession } from './antigravity/session'
+import { ClaudeSession } from './claude/session'
+import { turnView, type Adapter, type ReaderSinks, type SessionLocator, type SessionStats, type TranscriptReader } from './adapter'
+import { codexDir, RolloutLocator } from './codex/files'
+import { CodexSession } from './codex/session'
+import { dshDir, DshLocator } from './dsh/files'
+import { DshSession } from './dsh/session'
 import { demoSnapshot } from './demo'
 import { Gate } from './gate'
 import { modelWindow } from './pricing'
@@ -23,7 +31,9 @@ interface Tracked {
   branch: string | null
   state: AgentState
   stateSince: number
-  claude: ClaudeSession | null
+  /** The session's transcript, when Pitwall has an adapter for this kind of agent, and where that adapter looks for it. */
+  tx: TranscriptReader | null
+  locator: SessionLocator | null
   /** Finished a turn and the person has not looked at it in Pitwall yet. */
   unseen: boolean
 }
@@ -49,6 +59,11 @@ const LOG_MAX = 120
 const POLL_MS = 1000
 const POST_MIN_MS = 250
 const REFRESH_MS = 5000
+/** In All, workspaces with no terminal looked into per refresh for an Orca chat, after the first look at all of them. */
+const CHAT_PROBES = 8
+const CHAT_PROBES_FIRST = 200
+/** A working agent whose transcript has not grown for this long is marked quiet. */
+const QUIET_MS = 3 * 60 * 1000
 
 export class Pitwall {
   scope: Scope = 'focused'
@@ -57,11 +72,26 @@ export class Pitwall {
   demo = false
   contextSetting = 'auto'
   configDir = ''
+  codexHome = ''
+  dshHome = ''
+  antigravityHome = ''
+  /** The Language setting, and Orca's own language as the last panel to open reported it. */
+  language: Snapshot['language'] = 'auto'
+  appLocale = ''
   readonly tracked = new Map<string, Tracked>()
   readonly gate: Gate
   readonly log: LogEntry[] = []
   private readonly byTerminal = new Map<string, string>()
   private readonly locator: TranscriptLocator
+  private readonly rollouts: RolloutLocator
+  private readonly dshSessions: DshLocator
+  private readonly agySessions: AntigravityLocator
+  /** Every kind of agent Pitwall reads a transcript for. A new one is a folder next to this file and an entry here. */
+  private readonly adapters: Adapter[]
+  private quietKeys = ''
+  /** Workspaces with no terminal where an agent was found (an Orca chat), and where the search for more goes on. */
+  private readonly chatWorkspaces = new Set<string>()
+  private chatProbe = -1
   private compact: CompactSettings = { enabled: true, windows: {} }
   private demoStartedAt = Date.now()
   private dirty = true
@@ -74,7 +104,7 @@ export class Pitwall {
   private readonly unknownAt = new Map<string, number>()
   private timer: ReturnType<typeof setInterval> | null = null
   private ticks = 0
-  private note: string | null = null
+  private note: Snapshot['note'] = null
   /** Remote Control sessions running outside Orca, read from Claude Code's session files. */
   readonly remote: RemoteSessions
   /** Every session id Orca runs in a terminal, in any workspace: those are not shown again as remote. */
@@ -89,7 +119,44 @@ export class Pitwall {
   constructor(private readonly orca: OrcaWorkerApi) {
     this.gate = new Gate((e) => this.pushLog(e))
     this.locator = new TranscriptLocator(() => claudeDir(this.configDir))
-    this.remote = new RemoteSessions(this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }))
+    this.rollouts = new RolloutLocator(() => codexDir(this.codexHome))
+    this.dshSessions = new DshLocator(() => dshDir(this.dshHome))
+    this.agySessions = new AntigravityLocator(() => antigravityDir(this.antigravityHome))
+    this.remote = new RemoteSessions(
+      this.gate,
+      (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }),
+      undefined,
+      (key) => this.forget(key)
+    )
+    this.adapters = [
+      { kinds: ['claude'], locator: this.locator, open: (id, key) => new ClaudeSession(id, key, this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text })) },
+      { kinds: ['codex'], locator: this.rollouts, open: (id, key) => new CodexSession(id, key, this.sinks(key)) },
+      { kinds: ['dsh'], locator: this.dshSessions, open: (id, key) => new DshSession(id, key, this.sinks(key)) },
+      { kinds: ['antigravity'], locator: this.agySessions, open: (id, key) => new AntigravitySession(id, key, this.sinks(key)) }
+    ]
+  }
+
+  /** Where an adapter's tool calls and events go: the gate and the activity list, under the agent's key. */
+  private sinks(agentKey: string): ReaderSinks {
+    return {
+      tool: (use) => this.gate.transcriptUse(agentKey, use, false, true),
+      result: (id, res) => this.gate.transcriptResult(id, res),
+      event: (e) => this.pushLog({ at: e.at, agentKey, kind: e.kind, text: e.text }),
+      reset: () => this.forget(agentKey)
+    }
+  }
+
+  /** Drops an agent's tool calls and activity: it is gone, or its transcript is read again from the start. */
+  private forget(agentKey: string): void {
+    this.gate.forget(agentKey)
+    const keep = this.log.filter((e) => e.agentKey !== agentKey)
+    if (keep.length !== this.log.length) this.log.splice(0, this.log.length, ...keep)
+    this.dirty = true
+  }
+
+  /** The words for the status bar and command results, in the language the panel draws in. */
+  get words(): Strings {
+    return strings(resolveLocale(this.language, this.appLocale))
   }
 
   // ---- lifecycle -------------------------------------------------------------------------
@@ -98,6 +165,8 @@ export class Pitwall {
     await this.loadSettings()
     const demo = await this.orca.storage.get('demo').catch(() => null)
     this.demo = demo === true
+    const appLocale = await this.orca.storage.get('appLocale').catch(() => null)
+    if (typeof appLocale === 'string' && !this.appLocale) this.appLocale = appLocale
     this.compact = await compactSettings(claudeDir(this.configDir))
     await this.scheduleRefresh()
     await this.pollTranscripts()
@@ -120,6 +189,26 @@ export class Pitwall {
     this.statusBar = s.statusBar !== false
     this.contextSetting = typeof s.contextWindow === 'string' ? s.contextWindow : 'auto'
     this.configDir = typeof s.claudeConfigDir === 'string' ? s.claudeConfigDir : ''
+    const codexHome = typeof s.codexHome === 'string' ? s.codexHome : ''
+    const dshHome = typeof s.dshHome === 'string' ? s.dshHome : ''
+    const antigravityHome = typeof s.antigravityHome === 'string' ? s.antigravityHome : ''
+    const moved: (SessionLocator & { reset?(): void })[] = []
+    if (codexDir(codexHome) !== codexDir(this.codexHome)) moved.push(this.rollouts)
+    if (dshDir(dshHome) !== dshDir(this.dshHome)) moved.push(this.dshSessions)
+    if (antigravityDir(antigravityHome) !== antigravityDir(this.antigravityHome)) moved.push(this.agySessions)
+    this.antigravityHome = antigravityHome
+    this.codexHome = codexHome
+    this.dshHome = dshHome
+    // Sessions of an agent whose folder changed are read from the new one, from the start.
+    for (const locator of moved) {
+      locator.reset?.()
+      for (const t of this.tracked.values()) {
+        if (t.locator !== locator || !t.sessionId) continue
+        this.forget(t.key)
+        t.tx = this.adapterFor(t.agentKind)?.open(t.sessionId, t.key) ?? null
+      }
+    }
+    this.language = s.language === 'en' || s.language === 'zh-CN' ? s.language : 'auto'
     this.dirty = true
   }
 
@@ -132,11 +221,25 @@ export class Pitwall {
       void this.pollRemote()
       // Calls read from the transcript after a restart, while the agent already waits on the person.
       for (const t of this.tracked.values()) if (asks(t.state)) this.gate.blocked(t.key, t.stateSince)
-      if (this.demo) this.dirty = true
+      if (this.demo || this.quietChanged()) this.dirty = true
       this.flush()
     } catch (err) {
       this.orca.log(`tick failed: ${(err as Error).message}`)
     }
+  }
+
+  /** Whether the set of quiet agents changed: time alone makes an agent quiet, with nothing else to redraw for. */
+  private quietChanged(): boolean {
+    const now = Date.now()
+    const readers = [...this.tracked.values()].map((t) => [t.key, t.state, t.tx, t.stateSince] as [string, AgentState, TranscriptReader | null, number])
+    for (const e of this.remote.entries.values()) readers.push([e.key, e.file.status === 'busy' ? 'working' : 'done', e.claude, e.file.statusUpdatedAt ?? 0])
+    const keys = readers
+      .filter(([, state, tx, since]) => quietSince(state, tx, now, since) !== null)
+      .map(([key]) => key)
+      .join('|')
+    if (keys === this.quietKeys) return false
+    this.quietKeys = keys
+    return true
   }
 
   // ---- agents from Orca ------------------------------------------------------------------
@@ -181,12 +284,22 @@ export class Pitwall {
     // A failed host call must not read as "no agents": that would drop every session and re-read
     // every transcript from the start. Only a complete answer may remove agents.
     let complete = true
+    /** Workspaces that did not answer: only their own agents are kept, the rest of the answer still counts. */
+    const silent = new Set<string>()
     const call = async <T>(name: string, params: unknown, empty: T): Promise<T> => {
       try {
         return (await host.call(name as never, params as never)) as T
       } catch {
         complete = false
         return empty
+      }
+    }
+    const agentsIn = async (workspaceId: string): Promise<AgentRow[]> => {
+      try {
+        return ((await host.call('agents.list' as never, { workspaceId } as never)) as { agents: AgentRow[] }).agents
+      } catch {
+        silent.add(workspaceId)
+        return []
       }
     }
     if (scope === 'focused') {
@@ -199,22 +312,27 @@ export class Pitwall {
       this.focusedWorkspace = ctx?.workspaceId ?? null
       if (ctx) {
         const titles = new Map((ctx.terminals ?? []).map((t) => [t.id, t.title ?? '']))
-        const res = await call<{ agents: AgentRow[] }>('agents.list', ctx.workspaceId ? { workspaceId: ctx.workspaceId } : undefined, { agents: [] })
-        for (const a of res.agents) this.upsert(a, ctx.workspaceId ?? null, ctx.displayName ?? '', ctx.branch || null, seen, titles)
+        const agents = ctx.workspaceId ? await agentsIn(ctx.workspaceId) : (await call<{ agents: AgentRow[] }>('agents.list', undefined, { agents: [] })).agents
+        for (const a of agents) this.upsert(a, ctx.workspaceId ?? null, ctx.displayName ?? '', ctx.branch || null, seen, titles)
       }
-      this.note = ctx ? null : 'No workspace is focused.'
+      this.note = ctx ? null : 'noWorkspace'
       this.focusedPath = ctx?.workspaceId ? await this.workspacePath(ctx.workspaceId) : null
     } else {
       const res = await call<{
-        workspaces: { id: string; name: string; branch: string | null; hostId: string | null; status?: { terminalCount: number } }[]
+        workspaces: { id: string; name: string; branch: string | null; hostId: string | null; status?: { state?: string; terminalCount: number } }[]
       }>('workspace.list', { includeStatus: true }, { workspaces: [] })
       const live = res.workspaces.filter((w) => (w.status?.terminalCount ?? 0) > 0).slice(0, 24)
-      for (const w of live) {
-        const r = await call<{ agents: AgentRow[] }>('agents.list', { workspaceId: w.id }, { agents: [] })
-        if (!r.agents.length) continue
-        const tl = await call<{ terminals: { id: string; title?: string }[] }>('terminal.list', { workspaceId: w.id }, { terminals: [] })
+      for (const w of [...live, ...this.chatCandidates(res.workspaces.filter((w) => !w.status?.terminalCount))]) {
+        const agents = await agentsIn(w.id)
+        if (!w.status?.terminalCount && !silent.has(w.id)) {
+          if (agents.length) this.chatWorkspaces.add(w.id)
+          else this.chatWorkspaces.delete(w.id)
+        }
+        if (!agents.length) continue
+        // Titles only: without them the cards keep the names they have.
+        const tl = (await host.call('terminal.list' as never, { workspaceId: w.id } as never).catch(() => ({ terminals: [] }))) as { terminals: { id: string; title?: string }[] }
         const titles = new Map(tl.terminals.map((t) => [t.id, t.title ?? '']))
-        for (const a of r.agents) this.upsert(a, w.id, w.name, w.branch, seen, titles)
+        for (const a of agents) this.upsert(a, w.id, w.name, w.branch, seen, titles)
       }
       this.note = null
     }
@@ -226,12 +344,27 @@ export class Pitwall {
     }
     if (!complete) return
     for (const [key, t] of this.tracked)
-      if (!seen.has(key)) {
+      if (!seen.has(key) && !(t.workspaceId && silent.has(t.workspaceId))) {
         this.tracked.delete(key)
         if (t.terminalId) this.byTerminal.delete(t.terminalId)
-        this.gate.forget(key)
-        this.dirty = true
+        this.forget(key)
       }
+  }
+
+  /**
+   * Workspaces with no terminal to ask for agents. An Orca chat runs in none, and Orca calls such a
+   * workspace inactive, so only asking tells: the ones known to have a chat, and the next few others in turn.
+   */
+  private chatCandidates<W extends { id: string }>(idle: W[]): W[] {
+    // One with an agent on the board counts as known: it may just have closed its last terminal.
+    const has = new Set([...this.chatWorkspaces, ...[...this.tracked.values()].map((t) => t.workspaceId)])
+    const known = idle.filter((w) => has.has(w.id))
+    const others = idle.filter((w) => !has.has(w.id))
+    const first = this.chatProbe < 0
+    const from = first || this.chatProbe >= others.length ? 0 : this.chatProbe
+    const next = others.slice(from, from + (first ? CHAT_PROBES_FIRST : CHAT_PROBES))
+    this.chatProbe = from + next.length
+    return [...known, ...next]
   }
 
   /** The folder of a workspace on this machine, from `workspace.list`; null for another host or when Orca does not say. */
@@ -263,8 +396,13 @@ export class Pitwall {
   }
 
   private upsert(a: AgentRow, workspaceId: string | null, workspaceName: string, branch: string | null, seen: Set<string>, titles: Map<string, string>): void {
-    const key = a.sessionId ? `s:${a.sessionId}` : a.terminalId ? `t:${a.terminalId}` : null
-    if (!key) return
+    let key = a.sessionId ? `s:${a.sessionId}` : a.terminalId ? `t:${a.terminalId}` : ''
+    if (!key) {
+      // An Orca chat can come with neither: its place among the workspace's chats is all that names it.
+      let n = 0
+      do key = `c:${workspaceId ?? ''}:${a.agent ?? 'agent'}:${n++}`
+      while (seen.has(key))
+    }
     seen.add(key)
     let t = this.tracked.get(key)
     if (!t) {
@@ -274,7 +412,7 @@ export class Pitwall {
       const prior = a.terminalId ? this.byTerminal.get(a.terminalId) : undefined
       if (prior && prior !== key) {
         this.tracked.delete(prior)
-        this.gate.forget(prior)
+        this.forget(prior)
       }
       t = {
         key,
@@ -287,20 +425,31 @@ export class Pitwall {
         branch,
         state: a.state,
         stateSince: a.stateStartedAt,
-        claude: null,
+        tx: null,
+        locator: null,
         // First met already done, after Pitwall started (another workspace, or a turn shorter than a poll).
         unseen: a.state === 'done' && a.stateStartedAt > this.startedAt
       }
-      if (a.sessionId && (a.agent ?? 'claude') === 'claude')
-        t.claude = new ClaudeSession(a.sessionId, key, this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }))
+      // Orca reported no kind for Claude Code before it named the others.
+      const adapter = this.adapterFor(a.agent ?? 'claude')
+      if (a.sessionId && adapter) {
+        t.tx = adapter.open(a.sessionId, key)
+        t.locator = adapter.locator
+      }
       this.tracked.set(key, t)
       this.dirty = true
     }
     if (a.terminalId) this.byTerminal.set(a.terminalId, key)
     t.title = cleanTitle(a.task?.title) ?? cleanTitle(a.terminalId ? titles.get(a.terminalId) : null) ?? cleanTitle(a.title) ?? t.title
+    t.workspaceId = workspaceId ?? t.workspaceId
     t.workspaceName = workspaceName || t.workspaceName
     t.branch = branch ?? t.branch
     if (t.state !== a.state) this.setState(t, a.state, a.stateStartedAt || Date.now())
+  }
+
+  private adapterFor(agentKind: string): Adapter | null {
+    const kind = agentKind.toLowerCase()
+    return this.adapters.find((a) => a.kinds.includes(kind)) ?? null
   }
 
   onStatus(e: { workspaceId?: string | null; terminalId?: string; sessionId?: string; state: AgentState; receivedAt: number }): void {
@@ -317,8 +466,12 @@ export class Pitwall {
     const was = t.state
     t.state = state
     t.stateSince = at
-    if (state === 'working') t.unseen = false
-    else if ((was === 'working' || asks(was)) && state === 'done') t.unseen = true
+    if (state === 'working') {
+      t.unseen = false
+      // Some agents write their transcript only once the first prompt is sent: look again now.
+      t.tx?.retry()
+    }
+    if ((was === 'working' || asks(was)) && state === 'done') t.unseen = true
     // A permission prompt shows as `waiting` (verified on Orca 1.4.263), some agents report `blocked`.
     if (asks(state)) this.gate.blocked(t.key, at)
     else if (asks(was)) this.gate.unblocked(t.key)
@@ -339,7 +492,7 @@ export class Pitwall {
     if (this.outOfScope(e.workspaceId)) return
     const key = this.keyForTerminal(e.terminalId, e.agent)
     const t = this.tracked.get(key)
-    this.gate.before(key, { callId: e.callId, tool: e.tool, input: e.input }, Date.now(), t?.claude?.parser.cwd)
+    this.gate.before(key, { callId: e.callId, tool: e.tool, input: e.input }, Date.now(), t?.tx?.parser.cwd)
     // The status event can come before the hook.
     if (t && asks(t.state)) this.gate.blocked(key, Date.now())
     this.dirty = true
@@ -356,7 +509,7 @@ export class Pitwall {
 
   async pollTranscripts(): Promise<boolean> {
     let changed = false
-    for (const t of this.tracked.values()) if (t.claude && (await t.claude.poll(this.locator))) changed = true
+    for (const t of this.tracked.values()) if (t.tx && t.locator && (await t.tx.poll(t.locator))) changed = true
     return changed
   }
 
@@ -399,15 +552,22 @@ export class Pitwall {
     this.dirty = true
   }
 
-  private ctxView(has: boolean, model: string | null): Pick<AgentView, 'ctxWindow' | 'ctxModelWindow' | 'ctxBasis'> {
-    // No request yet means no model, so no window to measure against: show no gauge rather than a guessed one.
-    if (!has || !model) return { ctxWindow: 0, ctxModelWindow: 0, ctxBasis: 'model' }
+  private ctxView(p: SessionStats | undefined): Pick<AgentView, 'ctxWindow' | 'ctxModelWindow' | 'ctxBasis'> {
+    const model = p?.model ?? null
+    const reported = p?.reportedWindow ?? 0
+    // No request yet means no model, so no window to measure against; an agent that records no token
+    // usage has nothing to measure. Either way: no gauge rather than a guessed one.
+    if (!p || p.usageKnown === false || (!model && !reported)) return { ctxWindow: 0, ctxModelWindow: 0, ctxBasis: 'model' }
+    // The window the agent itself reports for this session is the one it compacts at.
+    if (reported > 0) return { ctxWindow: reported, ctxModelWindow: reported, ctxBasis: 'agent' }
+    // The model table and the Context window setting are Claude Code's: another agent's window is known only when it says so.
+    if (p.usageKnown !== undefined) return { ctxWindow: 0, ctxModelWindow: 0, ctxBasis: 'model' }
     const w = this.ctxWindow(model)
     return { ctxWindow: w.window, ctxModelWindow: modelWindow(model), ctxBasis: w.basis }
   }
 
   view(t: Tracked, now: number): AgentView {
-    const c = t.claude
+    const c = t.tx
     const loading = !!(c && c.loading)
     // Numbers read from a transcript only show once it is read to the end; until then they are partial sums.
     const has = !!(c && c.found) && !loading
@@ -426,12 +586,17 @@ export class Pitwall {
       state,
       stateSince: t.stateSince,
       source: has ? 'transcript' : 'orca-only',
+      hasAdapter: !!this.adapterFor(t.agentKind),
+      inChat: !t.terminalId,
+      noSession: !t.terminalId && !t.sessionId,
+      undecodable: !!c?.undecodable,
+      quietSince: has ? quietSince(state, c, now, t.stateSince) : null,
       formatUnknown: !!p?.formatUnknown(),
       loading,
       model: p?.model ?? null,
       effort: p?.effort ?? null,
       ctxTokens: p?.ctxTokens ?? 0,
-      ...this.ctxView(has, p?.model ?? null),
+      ...this.ctxView(p),
       compactions: p?.compactions ?? 0,
       costUsd: has && c ? c.totalCost() : null,
       outTokens: p?.outTokens ?? 0,
@@ -462,14 +627,15 @@ export class Pitwall {
       branch: null,
       state,
       stateSince: f.statusUpdatedAt ?? f.updatedAt,
-      claude: e.claude,
+      tx: e.claude,
+      locator: null,
       unseen: false
     }
     return { ...this.view(t, now), remote: { url: f.url, name: f.name, project, cwd: f.cwd, updatedAt: f.updatedAt } }
   }
 
   snapshot(now = Date.now()): Snapshot {
-    if (this.demo) return demoSnapshot(now, this.demoStartedAt, this.showCost)
+    if (this.demo) return { ...demoSnapshot(now, this.demoStartedAt, this.showCost), language: this.language }
     const order: Record<AgentState, number> = { blocked: 0, working: 1, waiting: 2, done: 3, unknown: 4 }
     const agents = [...this.tracked.values()].map((t) => this.view(t, now))
     agents.sort((a, b) => order[a.state] - order[b.state] || b.stateSince - a.stateSince)
@@ -482,15 +648,13 @@ export class Pitwall {
       scope: this.scope,
       demo: false,
       showCost: this.showCost,
+      language: this.language,
       agents,
       gate: this.gate.list(160, (e) => keys.has(e.agentKey)),
       log: this.log.filter((e) => keys.has(e.agentKey)).slice(-60),
-      note: agents.length === 0 ? (this.note ?? 'No agents in this workspace yet. Start Claude Code in an Orca terminal.') : this.note,
+      note: agents.length === 0 ? (this.note ?? (this.scope === 'all' ? null : 'noAgents')) : this.note,
       remote,
-      remoteNote:
-        this.scope === 'focused' && !this.focusedPath && remote.length
-          ? "Showing Remote Control sessions from every folder: Orca did not say which folder on this machine the focused workspace is in."
-          : null
+      remoteNote: this.scope === 'focused' && !this.focusedPath && remote.length ? 'everyFolder' : null
     }
   }
 
@@ -511,7 +675,7 @@ export class Pitwall {
   }
 
   updateStatusBar(snap: Snapshot): void {
-    const { text, tone, tooltip, visible } = statusBarOf(snap, this.statusBar)
+    const { text, tone, tooltip, visible } = statusBarOf(snap, this.statusBar, this.words)
     const sig = `${visible}|${text}|${tone}|${tooltip}`
     if (sig === this.lastStatus) return
     this.lastStatus = sig
@@ -532,7 +696,15 @@ export class Pitwall {
     return this.snapshot()
   }
 
-  /** Brings the agent's terminal to the front. Only on a click in the panel; never on its own. */
+  /** Orca's own language, as a panel reports it: the worker cannot ask Orca, and `auto` follows it. */
+  setAppLocale(locale: string): void {
+    const next = locale.slice(0, 35)
+    if (!next || next === this.appLocale) return
+    this.appLocale = next
+    void this.orca.storage.set('appLocale', next).catch(() => {})
+    this.flush(true)
+  }
+
   /** The person opened the agent in Pitwall or jumped to it: its finished turn counts as seen. */
   markSeen(key: string): Snapshot {
     const t = this.tracked.get(key)
@@ -544,6 +716,7 @@ export class Pitwall {
     return this.snapshot()
   }
 
+  /** Brings the agent's terminal to the front. Only on a click in the panel; never on its own. */
   async focus(key: string): Promise<{ focused: boolean; reason?: string }> {
     if (this.demo) return { focused: false, reason: 'demo' }
     const t = this.tracked.get(key)
@@ -573,7 +746,7 @@ export class Pitwall {
   }
 }
 
-export function statusBarOf(snap: Snapshot, enabled: boolean): { text: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'; tooltip: string; visible: boolean } {
+export function statusBarOf(snap: Snapshot, enabled: boolean, t: Strings = EN): { text: string; tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'; tooltip: string; visible: boolean } {
   const agents = snap.agents
   const working = agents.filter((a) => a.state === 'working').length
   const asking = snap.gate.filter((g) => g.state === 'asking').length + agents.filter((a) => a.state === 'blocked' && !snap.gate.some((g) => g.agentKey === a.key && g.state === 'asking')).length
@@ -583,28 +756,28 @@ export function statusBarOf(snap: Snapshot, enabled: boolean): { text: string; t
   const ctx = fullest ? Math.round(pct(fullest.ctxTokens, fullest.ctxWindow)) : null
   const cost = snap.showCost && !agents.some((a) => a.loading) ? agents.reduce<number | null>((sum, a) => (a.costUsd === null ? sum : (sum ?? 0) + a.costUsd), null) : null
   const parts: string[] = []
-  if (asking) parts.push(`${asking} asking`)
+  if (asking) parts.push(t.sbAsking(asking))
   const blocked = agents.filter((a) => a.state === 'blocked').length
   const idle = agents.length - working - blocked
-  if (working) parts.push(`${working} working`)
-  else if (idle > 0) parts.push(`${idle} idle`)
-  else if (!agents.length) parts.push('no agents')
+  if (working) parts.push(t.workingCount(working))
+  else if (idle > 0) parts.push(t.sbIdle(idle))
+  else if (!agents.length) parts.push(t.sbNoAgents)
   const rc = (snap.remote ?? []).filter((a) => a.state === 'working').length
-  if (rc) parts.push(`RC ${rc} working`)
-  if (subs) parts.push(`${subs} sub`)
+  if (rc) parts.push(t.sbRemoteWorking(rc))
+  if (subs) parts.push(t.sbSubagents(subs))
   const bg = agents.reduce((n, a) => n + a.backgroundCount.running + a.backgroundCount.scheduled, 0)
-  if (bg) parts.push(`${bg} bg`)
-  if (ctx !== null) parts.push(`ctx ${ctx}%`)
+  if (bg) parts.push(t.sbBackground(bg))
+  if (ctx !== null) parts.push(t.sbContext(ctx))
   if (cost !== null) parts.push(fmtUsd(cost))
   const tone = asking ? 'warning' : ctx !== null && ctx >= 90 ? 'danger' : ctx !== null && ctx >= 75 ? 'warning' : working || rc ? 'accent' : 'neutral'
-  const rcLines = (snap.remote ?? []).slice(0, 6).map((a) => `RC ${a.state === 'working' ? '▶' : '·'} ${a.title}${a.remote ? ` · ${a.remote.project}` : ''}${a.ctxWindow ? ` · ctx ${Math.round(pct(a.ctxTokens, a.ctxWindow))}%` : ''}`)
+  const rcLines = (snap.remote ?? []).slice(0, 6).map((a) => `RC ${a.state === 'working' ? '▶' : '·'} ${a.title}${a.remote ? ` · ${a.remote.project}` : ''}${a.ctxWindow ? ` · ${t.sbContext(Math.round(pct(a.ctxTokens, a.ctxWindow)))}` : ''}`)
   const lines = [
     ...agents
       .slice(0, 8)
-      .map((a) => `${a.state === 'blocked' ? '⏸' : a.state === 'working' ? '▶' : '·'} ${a.workspaceName || a.title}${a.ctxWindow ? ` · ctx ${Math.round(pct(a.ctxTokens, a.ctxWindow))}%` : ''}${a.backgroundCount.running + a.backgroundCount.scheduled ? ` · ${a.backgroundCount.running + a.backgroundCount.scheduled} bg` : ''}`),
+      .map((a) => `${a.state === 'blocked' ? '⏸' : a.state === 'working' ? '▶' : '·'} ${a.workspaceName || a.title}${a.ctxWindow ? ` · ${t.sbContext(Math.round(pct(a.ctxTokens, a.ctxWindow)))}` : ''}${a.backgroundCount.running + a.backgroundCount.scheduled ? ` · ${t.sbBackground(a.backgroundCount.running + a.backgroundCount.scheduled)}` : ''}`),
     ...rcLines
   ]
-  const tooltip = lines.length ? lines.join('\n') + '\n\nClick to toggle the Pitwall sidebar' : 'Pitwall: click to toggle the sidebar'
+  const tooltip = lines.length ? lines.join('\n') + '\n\n' + t.sbClick : t.sbTooltip
   return { text: parts.join(' · '), tone, tooltip, visible: enabled }
 }
 
@@ -644,6 +817,14 @@ export function fitSnapshot(snap: Snapshot, limit = POST_LIMIT): Snapshot {
   s = { ...s, agents: s.agents.map(trim), remote: s.remote.map(trim) }
   if (size() <= limit) return s
   return { ...s, agents: s.agents.slice(0, 20), remote: s.remote.slice(0, 10), gate: [], log: [] }
+}
+
+/** Since when a working agent's transcript has been still, when that is long enough to say so; else null. */
+function quietSince(state: AgentState, tx: TranscriptReader | null, now: number, stateSince: number): number | null {
+  if (state !== 'working' || !tx || !tx.found || tx.loading) return null
+  // Time spent idle or waiting on the person before this work began is not quiet.
+  const last = tx.lastActivity() && Math.max(tx.lastActivity(), stateSince)
+  return last > 0 && now - last > QUIET_MS ? last : null
 }
 
 function asks(state: AgentState): boolean {
@@ -690,19 +871,24 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('pitwall.setDemo', async ({ on }) => pw.setDemo(on === true))
   orca.panels.handle('pitwall.reset', async () => pw.reset())
   orca.panels.handle('pitwall.focus', async ({ key }) => pw.focus(String(key ?? '')))
+  orca.panels.handle('pitwall.locale', async ({ locale }) => {
+    await ready
+    pw.setAppLocale(String(locale ?? ''))
+    return { ok: true as const }
+  })
   orca.panels.handle('pitwall.seen', async ({ key }) => pw.markSeen(String(key ?? '')))
 
   orca.commands.register('pitwall.scope', async () => {
     const s = await pw.setScope(pw.scope === 'all' ? 'focused' : 'all')
-    return `Pitwall shows ${s.scope === 'all' ? 'every workspace' : 'the focused workspace'}`
+    return s.scope === 'all' ? pw.words.cmdScopeAll : pw.words.cmdScopeFocused
   })
   orca.commands.register('pitwall.demo', async () => {
     const s = await pw.setDemo(!pw.demo)
-    return s.demo ? 'Pitwall demo mode on' : 'Pitwall demo mode off'
+    return s.demo ? pw.words.cmdDemoOn : pw.words.cmdDemoOff
   })
   orca.commands.register('pitwall.reset', () => {
     pw.reset()
-    return 'Pitwall cleared'
+    return pw.words.cmdCleared
   })
 }
 

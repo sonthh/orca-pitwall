@@ -5,7 +5,7 @@ the shape before you spend time on it.
 
 ## Reporting a problem
 
-Use the **Bug report** form. Orca, Claude Code and Pitwall versions help most. Do not attach transcripts or
+Use the **Bug report** form. Orca, agent (Claude Code, Codex, …) and Pitwall versions help most. Do not attach transcripts or
 screenshots of real sessions: they can hold secrets and private code. Demo mode (menu ⋯ → Demo mode) is the safe way
 to show a UI problem.
 
@@ -29,7 +29,10 @@ Ground rules, because they are what users trust Pitwall for:
 - **No wrong numbers.** When Pitwall cannot be sure (an unknown model price, a transcript still loading), it shows
   nothing rather than a guess. Keep it that way, and add a test with synthetic transcript rows (see `test/`).
 - **Synthetic data only** in tests, fixtures, screenshots and GIFs.
-- Agent-specific code lives in its own folder (`src/worker/claude/`); an adapter for another agent is a sibling folder.
+- Agent-specific code lives in its own folder (`src/worker/claude/`, `codex/`, `antigravity/`, `dsh/`). An adapter for another agent is a
+  sibling folder that implements `TranscriptReader` from `src/worker/adapter.ts`, one entry in the adapter list in
+  `src/worker/index.ts`, and tests with invented rows shaped like the real ones (`test/codex.ts` is an example).
+- Text the panel or the status bar shows goes in `src/shared/i18n.ts`, in every language there.
 
 Keep pull requests to one change. A maintainer squashes them on merge.
 

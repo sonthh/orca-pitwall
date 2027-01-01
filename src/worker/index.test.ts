@@ -122,6 +122,7 @@ test('status bar text: asking first, context and cost', () => {
     scope: 'focused',
     demo: false,
     showCost: true,
+    language: 'auto',
     agents: [],
     gate: [],
     log: [],
@@ -248,7 +249,7 @@ test('a failed agents.list keeps the agents; hooks from other workspaces are ign
 test('a huge snapshot is trimmed under the post limit', () => {
   const gate = Array.from({ length: 160 }, (_, i) => ({ id: `g${i}`, at: i, endedAt: i, agentKey: 'k', sub: false, tool: 'Bash', family: 'shell' as const, summary: 'x'.repeat(90), state: 'ok' as const }))
   const log = Array.from({ length: 60 }, (_, i) => ({ at: i, agentKey: 'k', kind: 'edit' as const, text: 'y'.repeat(200) }))
-  const s: Snapshot = { v: 1, at: 0, scope: 'all', demo: false, showCost: true, agents: [], gate, log, note: null, remote: [], remoteNote: null }
+  const s: Snapshot = { v: 1, at: 0, scope: 'all', demo: false, showCost: true, language: 'auto', agents: [], gate, log, note: null, remote: [], remoteNote: null }
   const out = fitSnapshot(s, 10_000)
   assert.ok(JSON.stringify(out).length <= 10_000 || out.gate.length === 0)
   assert.equal(fitSnapshot(s).gate.length, 160)
@@ -416,7 +417,7 @@ test('Remote Control sessions outside Orca: shown once, read like an agent, limi
   host.respond('workspace.list', { workspaces: [{ id: 'w1', kind: 'worktree', name: 'app', path: '/home/dev/app', branch: 'main', hostId: 'ssh:box' }], truncated: false })
   s = await worker.request('pitwall.setScope', { scope: 'focused' })
   assert.equal(s.remote.length, 1)
-  assert.ok(s.remoteNote && s.remoteNote.includes("folder"))
+  assert.equal(s.remoteNote, 'everyFolder')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
   rmSync(root, { recursive: true })

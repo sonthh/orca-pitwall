@@ -15,6 +15,8 @@ declare module 'orca' {
     'pitwall.focus': { input: { key: string }; output: { focused: boolean; reason?: string } }
     /** The person looked at an agent in the panel: its finished turn is no longer new. */
     'pitwall.seen': { input: { key: string }; output: Snapshot }
+    /** Orca's own language as the panel sees it, so the status bar can follow the Language setting's Auto. */
+    'pitwall.locale': { input: { locale: string }; output: { ok: true } }
     /** Clear tool calls and the log. */
     'pitwall.reset': { output: Snapshot }
   }
