@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - **Codex.** A Codex agent's card now shows its model and effort, context against the window Codex reports for the session, how much of the last prompt came from cache, its turns (prompt, tools, edits, errors, duration) and its tool calls, read from `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`. Codex runs on a plan or a key Pitwall cannot price, so its cost stays empty. New setting **Codex folder** (empty: `$CODEX_HOME`, else `~/.codex`).
 - **DeepSeek Harness.** Its card shows model, effort, turns and tool calls, read from `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd`. That file is a series of zstd frames, which Pitwall decodes one by one as the session grows. DeepSeek Harness records no token counts, so there is no context gauge rather than a made-up one. New setting **DeepSeek Harness folder** (empty: `$DSH_HOME`, else `~/.dsh`).
