@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
+- Fixed: Claude Opus 5.6 and Sonnet 5.6 were priced as Opus 5 and Sonnet 5, which showed their cost too high (cache reads most of all). A model newer than the price list now shows no cost instead of an older model's.
 - New cover, screenshot and demo GIF, and a plugin description that names the agents Pitwall reads.
 
 ## 0.4.0

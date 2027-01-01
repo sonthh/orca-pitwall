@@ -38,3 +38,14 @@ test('prompt tokens and model windows', () => {
   assert.equal(modelWindow('claude-opus-4-6'), 1_000_000)
   assert.equal(modelWindow(null), 200_000)
 })
+
+test('the 5.6 models have their own prices', () => {
+  close(costOf('claude-opus-5-6', { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 }), 24.2)
+  close(costOf('claude-sonnet-5-6', { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 }), 12.1)
+  assert.equal(priceOf('claude-opus-5-6[1m]')!.cacheRead, 0.2)
+})
+
+test('a point release with no price of its own shows no cost, not the price of an older model', () => {
+  for (const id of ['claude-opus-5-7', 'claude-sonnet-5-9', 'claude-haiku-5-6', 'claude-fable-5-3', 'claude-opus-4-9', 'claude-opus-5-7[1m]', 'claude-opus-5-7-20270301']) assert.equal(priceOf(id), null, id)
+  for (const id of ['claude-opus-4-20250514', 'claude-opus-4-1-20250805', 'claude-sonnet-4-20250514', 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001', 'claude-3-5-haiku-20241022', 'claude-opus-5']) assert.ok(priceOf(id), id)
+})

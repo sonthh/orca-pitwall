@@ -1,5 +1,5 @@
 // Anthropic API list prices, USD per million tokens. Source: Anthropic model and pricing docs,
-// 2026-11. Cache writes are 1.25x input (5-minute TTL) or 2x input (1-hour TTL); cache reads are
+// 2027-01. Cache writes are 1.25x input (5-minute TTL) or 2x input (1-hour TTL); cache reads are
 // per model. Claude Code on a subscription does not bill these: they are the API equivalent.
 
 export interface Price {
@@ -12,7 +12,7 @@ export interface Price {
 
 const P = (input: number, output: number, cacheRead = input * 0.1): Price => ({ input, output, cacheRead })
 
-// Longest prefix first wins.
+// The longest id that fits wins. A point release needs its own row: claude-opus-5 is not claude-opus-5-6.
 const TABLE: [string, Price][] = [
   ['claude-fable-5-2', P(8, 40, 0.2)],
   ['claude-mythos-5-2', P(8, 40, 0.2)],
@@ -20,26 +20,34 @@ const TABLE: [string, Price][] = [
   ['claude-mythos-5-1', P(10, 50, 0.25)],
   ['claude-fable-5', P(10, 50, 1)],
   ['claude-mythos-5', P(10, 50, 1)],
+  ['claude-opus-5-6', P(4, 20, 0.2)],
   ['claude-opus-5-5', P(4, 20, 0.2)],
   ['claude-opus-5', P(5, 25)],
   ['claude-opus-4-8', P(5, 25)],
   ['claude-opus-4-7', P(5, 25)],
   ['claude-opus-4-6', P(5, 25)],
   ['claude-opus-4-5', P(5, 25)],
+  ['claude-opus-4-1', P(15, 75)],
   ['claude-opus-4', P(15, 75)],
+  ['claude-sonnet-5-6', P(2, 10, 0.1)],
   ['claude-sonnet-5-5', P(2, 10, 0.1)],
   ['claude-sonnet-5', P(2, 10)],
+  ['claude-sonnet-4-6', P(3, 15)],
+  ['claude-sonnet-4-5', P(3, 15)],
   ['claude-sonnet-4', P(3, 15)],
   ['claude-haiku-5-5', { ...P(0.1, 0.5), long: { above: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } }],
   ['claude-haiku-4-5', P(1, 5)],
   ['claude-3-5-haiku', P(0.8, 4)]
 ]
 
+/** What follows a known id when it is really a later point release (`-6`), not a date (`-20250929`). */
+const NEWER = /^-?\d{1,2}(?!\d)/
+
 export function priceOf(model: string | null | undefined): Price | null {
   if (!model) return null
   const id = model.toLowerCase().replace(/\[1m\]$/, '')
   let best: [string, Price] | null = null
-  for (const row of TABLE) if (id.startsWith(row[0]) && (!best || row[0].length > best[0].length)) best = row
+  for (const row of TABLE) if (id.startsWith(row[0]) && !NEWER.test(id.slice(row[0].length)) && (!best || row[0].length > best[0].length)) best = row
   return best ? best[1] : null
 }
 
