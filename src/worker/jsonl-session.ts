@@ -2,15 +2,8 @@
 // Antigravity): found once, read as it grows. These agents run on a plan or a key Pitwall cannot price,
 // and their subagents are not read: cost and the subagent list stay empty rather than guessed.
 import type { SubagentView } from '../shared/types'
-import { LOG_HORIZON_MS, LOOKUP_DELAYS_MS, type ParserEvent, type ReaderSinks, type SessionLocator, type SessionStats, type ToolResult, type ToolUse, type TranscriptReader } from './adapter'
+import { LOOKUP_DELAYS_MS, wire, type LineParser, type ParserEvent, type ReaderSinks, type SessionLocator, type TranscriptReader } from './adapter'
 import { Tail } from './tail'
-
-/** A parser fed one line at a time, which reports the tool calls it finds. */
-export interface LineParser extends SessionStats {
-  onTool: (use: ToolUse) => void
-  onResult: (id: string, result: ToolResult) => void
-  line(text: string): void
-}
 
 export class JsonlSession<P extends LineParser> implements TranscriptReader {
   parser: P
@@ -18,6 +11,7 @@ export class JsonlSession<P extends LineParser> implements TranscriptReader {
   private tail: Tail | null = null
   private lastLookup = 0
   private misses = 0
+  private polling: Promise<boolean> | null = null
 
   constructor(
     readonly sessionId: string,
@@ -29,22 +23,7 @@ export class JsonlSession<P extends LineParser> implements TranscriptReader {
   }
 
   private makeParser(): P {
-    // History older than the horizon is counted in the turns but stays out of the lists.
-    const fresh = (at: number) => Date.now() - at < LOG_HORIZON_MS
-    const p = this.create((e) => {
-      if (fresh(e.at)) this.sinks.event(e)
-    })
-    const shown = new Set<string>()
-    p.onTool = (use) => {
-      if (!fresh(use.at)) return
-      shown.add(use.id)
-      if (shown.size > 500) shown.clear()
-      this.sinks.tool(use)
-    }
-    p.onResult = (id, res) => {
-      if (shown.has(id)) this.sinks.result(id, res)
-    }
-    return p
+    return wire(this.create, this.sinks)
   }
 
   get found(): boolean {
@@ -59,7 +38,15 @@ export class JsonlSession<P extends LineParser> implements TranscriptReader {
     return Math.max(this.tail?.mtime ?? 0, this.parser.lastAt)
   }
 
-  async poll(locator: SessionLocator): Promise<boolean> {
+  /** One read at a time: a second caller gets the one under way, or two would feed the same parser. */
+  poll(locator: SessionLocator): Promise<boolean> {
+    this.polling ??= this.read(locator).finally(() => {
+      this.polling = null
+    })
+    return this.polling
+  }
+
+  private async read(locator: SessionLocator): Promise<boolean> {
     if (!this.tail) {
       const wait = LOOKUP_DELAYS_MS[Math.min(this.misses, LOOKUP_DELAYS_MS.length - 1)]
       if (Date.now() - this.lastLookup < wait) return false
@@ -74,6 +61,7 @@ export class JsonlSession<P extends LineParser> implements TranscriptReader {
     }
     // A rewritten file is read from the start, so the parser starts over first, or every request counts twice.
     const restart = () => {
+      this.sinks.reset()
       this.parser = this.makeParser()
     }
     const r = await this.tail.poll((l) => this.parser.line(l), undefined, restart)

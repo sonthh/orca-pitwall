@@ -27,6 +27,7 @@ export class ClaudeSession implements TranscriptReader {
   private polls = 0
   private lastLookup = 0
   private misses = 0
+  private polling: Promise<boolean> | null = null
   private spawnsSeen = -1
 
   constructor(
@@ -67,7 +68,15 @@ export class ClaudeSession implements TranscriptReader {
   }
 
   /** Reads what was appended since the last poll. Returns true when anything changed. */
-  async poll(locator: SessionLocator): Promise<boolean> {
+  /** One read at a time: a second caller gets the one under way, or two would feed the same parser. */
+  poll(locator: SessionLocator): Promise<boolean> {
+    this.polling ??= this.read(locator).finally(() => {
+      this.polling = null
+    })
+    return this.polling
+  }
+
+  private async read(locator: SessionLocator): Promise<boolean> {
     this.polls++
     if (!this.tail) {
       const wait = LOOKUP_DELAYS_MS[Math.min(this.misses, LOOKUP_DELAYS_MS.length - 1)]

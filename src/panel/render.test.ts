@@ -416,7 +416,7 @@ test('a working agent whose transcript went still is marked quiet; an idle one i
   const working = s.agents.findIndex((a) => a.state === 'working')
   s.agents[working] = { ...s.agents[working], quietSince: now - 5 * 60_000 }
   let r = render(s, INITIAL_UI, now)
-  assert.ok(r.agents.includes(`quiet <span data-since="${now - 5 * 60_000}">5m00s</span>`))
+  assert.ok(r.agents.includes(`quiet <span data-quiet="${now - 5 * 60_000}">5m</span>`))
   assert.ok(r.agents.includes('may be running a long command'))
   assert.ok(render({ ...s, language: 'zh-CN' }, INITIAL_UI, now).agents.includes('</span> 无动静'))
   s.agents[working] = { ...s.agents[working], state: 'done' }
@@ -449,9 +449,18 @@ test('translated text is escaped where it lands in an attribute', () => {
 test('an Orca chat with no session says so, and its alert points to the chat', () => {
   const s = demoSnapshot(now, now - 40_000, true)
   s.gate = []
-  s.agents = [{ ...s.agents[0], state: 'blocked', source: 'orca-only', hasAdapter: true, chat: true, canFocus: false, model: null, costUsd: null, ctxWindow: 0, turn: null, lastTurn: null }]
+  s.agents = [{ ...s.agents[0], state: 'blocked', source: 'orca-only', hasAdapter: true, inChat: true, noSession: true, canFocus: false, model: null, costUsd: null, ctxWindow: 0, turn: null, lastTurn: null }]
   const r = render(s, INITIAL_UI, now)
   assert.ok(r.agents.includes('Orca does not say which session this chat is'))
   assert.ok(!r.agents.includes('Waiting for its transcript'))
   assert.ok(r.alerts.includes('Answer in its chat in Orca.'))
+})
+
+test('the demo shows a Codex agent the way a real one reads', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  const codex = s.agents.find((a) => a.agentKind === 'codex')!
+  const r = render(s, { ...INITIAL_UI, expanded: { ['car:' + codex.key]: true } }, now)
+  assert.ok(r.agents.includes('gpt-6.2-sol'))
+  assert.ok(!r.agents.includes('no transcript reader'))
+  assert.ok(s.remote.every((a) => a.ctxBasis !== 'agent'))
 })

@@ -105,12 +105,40 @@ export interface ReaderSinks {
   tool(use: ToolUse): void
   result(id: string, result: ToolResult): void
   event(e: ParserEvent): void
+  /** The transcript is about to be read from the start again: drop what it reported before. */
+  reset(): void
+}
+
+/** A parser fed one line at a time, which reports the tool calls it finds. */
+export interface LineParser extends SessionStats {
+  onTool: (use: ToolUse) => void
+  onResult: (id: string, result: ToolResult) => void
+  line(text: string): void
 }
 
 /** Events older than this when they are read are history: counted, not listed. */
 export const LOG_HORIZON_MS = 30 * 60 * 1000
 /** Lookup backoff for a transcript that is not on this machine (remote host, another home folder). */
 export const LOOKUP_DELAYS_MS = [3_000, 3_000, 10_000, 30_000, 120_000, 300_000]
+
+/** Connects a new parser to the lists. History older than the horizon counts in the turns but stays out of them. */
+export function wire<P extends LineParser>(create: (onEvent: (e: ParserEvent) => void) => P, sinks: ReaderSinks): P {
+  const fresh = (at: number) => Date.now() - at < LOG_HORIZON_MS
+  const p = create((e) => {
+    if (fresh(e.at)) sinks.event(e)
+  })
+  const shown = new Set<string>()
+  p.onTool = (use) => {
+    if (!fresh(use.at)) return
+    shown.add(use.id)
+    if (shown.size > 500) shown.delete(shown.values().next().value as string)
+    sinks.tool(use)
+  }
+  p.onResult = (id, res) => {
+    if (shown.delete(id)) sinks.result(id, res)
+  }
+  return p
+}
 
 /** One kind of agent Pitwall can read. */
 export interface Adapter {

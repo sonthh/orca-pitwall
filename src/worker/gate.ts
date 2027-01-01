@@ -99,7 +99,7 @@ export class Gate {
   transcriptUse(agentKey: string, use: { id: string; name: string; summary: string; at: number }, sub: boolean, ownIds = false): void {
     let e = this.entries.get(use.id)
     if (!e && ownIds) {
-      e = this.hookCall(agentKey, familyOf(use.name), use.at)
+      e = this.hookCall(agentKey, use)
       if (e) this.alias.set(use.id, e.id)
     }
     if (e) {
@@ -149,14 +149,24 @@ export class Gate {
     this.hookOnly.delete(id)
   }
 
-  private hookCall(agentKey: string, family: string, at: number): GateEntry | undefined {
-    let best: GateEntry | undefined
+  /**
+   * The hook's entry for a call the transcript numbers differently. The same summary says it best, as long
+   * as the hook saw that call before the transcript dates it and not finished by then (a call can wait on
+   * the person in between); without one, the nearest start within a few seconds.
+   */
+  private hookCall(agentKey: string, use: { name: string; summary: string; at: number }): GateEntry | undefined {
+    const family = familyOf(use.name)
+    let same: GateEntry | undefined
+    let near: GateEntry | undefined
     for (const id of this.hookOnly) {
       const e = this.entries.get(id)
-      if (!e || e.agentKey !== agentKey || e.family !== family || Math.abs(e.at - at) > SAME_CALL_MS) continue
-      if (!best || Math.abs(e.at - at) < Math.abs(best.at - at)) best = e
+      if (!e || e.agentKey !== agentKey || e.family !== family) continue
+      const gap = Math.abs(e.at - use.at)
+      const close = gap <= SAME_CALL_MS
+      if (e.summary === use.summary && (close || (e.at < use.at && (e.endedAt === null || e.endedAt >= use.at))) && (!same || gap < Math.abs(same.at - use.at))) same = e
+      if (close && (!near || gap < Math.abs(near.at - use.at))) near = e
     }
-    return best
+    return same ?? near
   }
 
   private newestOpen(agentKey: string, tool?: string): GateEntry | undefined {

@@ -4,7 +4,7 @@
 import { promises as fs } from 'node:fs'
 import { StringDecoder } from 'node:string_decoder'
 import type { SubagentView } from '../../shared/types'
-import { LOG_HORIZON_MS, LOOKUP_DELAYS_MS, type ReaderSinks, type SessionLocator, type TranscriptReader } from '../adapter'
+import { LOOKUP_DELAYS_MS, wire, type ReaderSinks, type SessionLocator, type TranscriptReader } from '../adapter'
 import { DshParser } from './parse'
 import { decodeFrames, ZSTD_SUPPORTED } from './zstd'
 
@@ -25,7 +25,7 @@ export class DshSession implements TranscriptReader {
   private mtime = 0
   private lastLookup = 0
   private misses = 0
-  private busy = false
+  private polling: Promise<boolean> | null = null
   /** Bytes to read next time, grown when one frame does not fit in a read. */
   private want = MAX_READ
 
@@ -38,21 +38,7 @@ export class DshSession implements TranscriptReader {
   }
 
   private makeParser(): DshParser {
-    const fresh = (at: number) => Date.now() - at < LOG_HORIZON_MS
-    const p = new DshParser((e) => {
-      if (fresh(e.at)) this.sinks.event(e)
-    })
-    const shown = new Set<string>()
-    p.onTool = (use) => {
-      if (!fresh(use.at)) return
-      shown.add(use.id)
-      if (shown.size > 500) shown.clear()
-      this.sinks.tool(use)
-    }
-    p.onResult = (id, res) => {
-      if (shown.has(id)) this.sinks.result(id, res)
-    }
-    return p
+    return wire((onEvent) => new DshParser(onEvent), this.sinks)
   }
 
   get found(): boolean {
@@ -68,6 +54,7 @@ export class DshSession implements TranscriptReader {
   }
 
   private restart(): void {
+    this.sinks.reset()
     this.offset = 0
     this.rest = ''
     this.decoder = new StringDecoder('utf8')
@@ -77,14 +64,12 @@ export class DshSession implements TranscriptReader {
     this.parser = this.makeParser()
   }
 
-  async poll(locator: SessionLocator): Promise<boolean> {
-    if (this.busy) return false
-    this.busy = true
-    try {
-      return await this.read(locator)
-    } finally {
-      this.busy = false
-    }
+  /** One read at a time: a second caller gets the one under way, or two would feed the same parser. */
+  poll(locator: SessionLocator): Promise<boolean> {
+    this.polling ??= this.read(locator).finally(() => {
+      this.polling = null
+    })
+    return this.polling
   }
 
   private async read(locator: SessionLocator): Promise<boolean> {

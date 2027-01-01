@@ -225,7 +225,7 @@ test('an agent in an Orca chat shows in All and This, though Orca gives it no te
   })
   const worker = await mountWorker(main, { host, hooks, events })
   const check = (s: Snapshot, when: string) => {
-    assert.deepEqual(s.agents.map((a) => `${a.workspaceName} ${a.state} ${a.chat} ${a.canFocus}`), ['ws-w20 working true false', 'ws-w20 done true false'], when)
+    assert.deepEqual(s.agents.map((a) => `${a.workspaceName} ${a.state} ${a.noSession} ${a.canFocus}`), ['ws-w20 working true false', 'ws-w20 done true false'], when)
   }
   check((await worker.request('pitwall.snapshot')) as Snapshot, 'first look')
   for (let i = 0; i < 4; i++) {
@@ -285,6 +285,48 @@ test('a Codex session that never names its window gets no gauge, not a window fr
   const a = ((await worker.request('pitwall.snapshot')) as Snapshot).agents[0]
   assert.equal(a.model, 'gpt-6.2-sol')
   assert.equal(a.ctxWindow, 0)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('work that just began is not quiet, however long the agent was idle or waiting before', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'job')].join('\n') + '\n')
+  const old = new Date(Date.now() - 60 * 60_000)
+  utimesSync(h.rollout, old, old)
+  const { worker } = await mounted({ codexHome: h.codex }, [{ ...agent('t1', 'codex', CODEX), stateStartedAt: Date.now() - 2000 }])
+  assert.equal(((await worker.request('pitwall.snapshot')) as Snapshot).agents[0].quietSince, null)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('a workspace that does not answer keeps its own agents, and only those', async () => {
+  const h = homes()
+  let down = ''
+  let agentsInLive = [agent('t1', 'gemini', 'aaaaaaaa-1111-2222-3333-444444444444'), agent('t2', 'gemini', 'bbbbbbbb-1111-2222-3333-444444444444')]
+  const ws = (id: string, terminalCount: number) => ({ id, kind: 'folder', name: id, path: '/work/' + id, branch: null, hostId: null, status: { state: 'inactive', unread: false, terminalCount, lastActivityAt: null } })
+  const host = mockHost({
+    capabilities: caps,
+    settings: { scope: 'all' },
+    results: {
+      'workspace.list': { workspaces: [ws('live', 2), ws('chat', 0), ...Array.from({ length: 40 }, (_, i) => ws('idle' + i, 0))], truncated: false },
+      'agents.list': (params: unknown) => {
+        const id = (params as { workspaceId?: string } | undefined)?.workspaceId
+        if (id && id === down) throw new Error('unavailable')
+        return { agents: id === 'live' ? agentsInLive : id === 'chat' ? [{ terminalId: null, title: null, agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: null }] : [] }
+      },
+      'terminal.list': { terminals: [], truncated: false },
+      'statusBar.update': {}
+    }
+  })
+  const worker = await mountWorker(main, { host, hooks, events })
+  const names = (s: Snapshot) => s.agents.map((a) => a.workspaceName).sort()
+  assert.deepEqual(names((await worker.request('pitwall.snapshot')) as Snapshot), ['chat', 'live', 'live'])
+  down = 'chat'
+  agentsInLive = agentsInLive.slice(0, 1)
+  assert.deepEqual(names((await worker.request('pitwall.setScope', { scope: 'all' })) as Snapshot), ['chat', 'live'], 'the ended agent goes, the silent chat stays')
+  down = ''
+  for (let i = 0; i < 3; i++) assert.deepEqual(names((await worker.request('pitwall.setScope', { scope: 'all' })) as Snapshot), ['chat', 'live'])
   await worker.deactivate()
   rmSync(h.root, { recursive: true })
 })

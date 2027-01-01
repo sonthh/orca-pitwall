@@ -41,3 +41,8 @@ test('counts and pieces of markup land where each language wants them', () => {
   assert.equal(zh.monthDay(10, 16), '11月16日')
   assert.equal(EN.ofSetting('200k', null), '200k, the Context window setting')
 })
+
+test('Traditional Chinese has no table, so Auto reads as English', () => {
+  for (const l of ['zh-Hant', 'zh-TW', 'zh-HK', 'zh-Hant-TW']) assert.equal(resolveLocale('auto', l), 'en')
+  for (const l of ['zh-Hans', 'zh-SG', 'zh-Hans-CN']) assert.equal(resolveLocale('auto', l), 'zh-CN')
+})

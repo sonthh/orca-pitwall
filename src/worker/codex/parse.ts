@@ -8,7 +8,7 @@
 //   event_msg task_started/task_complete turn boundaries (turn_aborted closes one too)
 //   event_msg token_count                the latest request's tokens and the window Codex reports
 //   event_msg item_completed             the prompt (UserMessage) and each finished tool call
-//   response_item *_call / *_call_output tool calls, for Codex versions that write no tool items
+//   response_item *_call / *_call_output tool calls of the kinds this Codex version writes no items for
 import { newTurn, type ParserEvent, type SessionStats, type ToolResult, type ToolUse, type Turn } from '../adapter'
 import { mask, oneLine, shortPath, summarizeTool } from '../summarize'
 
@@ -27,6 +27,7 @@ interface Usage {
 
 /** A tool call the model made, held until its output or a tool item says how to count it. */
 interface RawCall {
+  kind: string
   use: ToolUse
   edits: number
 }
@@ -40,6 +41,19 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 /** Text Codex or its host puts in a user message for the model, not what the person typed. */
 function isInjected(text: string): boolean {
   return /^(<|# AGENTS|\[Request interrupted)/.test(text)
+}
+
+/**
+ * What a raw call does, as the tool items name it. Null for code mode's `exec` and `wait`: they run a
+ * script whose commands come as items of their own, so they are not calls to count.
+ */
+function rawKind(type: string, name: string, ns: string): string | null {
+  if ((type === 'custom_tool_call' && name === 'exec') || (type === 'function_call' && name === 'wait')) return null
+  if (ns.startsWith('mcp__') || name.startsWith('mcp__')) return 'McpToolCall'
+  if (name === 'apply_patch') return 'FileChange'
+  if (name === 'view_image') return 'ImageView'
+  if (/^(shell|shell_command|local_shell|exec_command|write_stdin|unified_exec|container\.exec)$/.test(name)) return 'CommandExecution'
+  return name
 }
 
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm
@@ -70,13 +84,17 @@ export class CodexParser implements SessionStats {
   private lastTotal = -1
   private lastCompactAt = 0
   /**
-   * Newer Codex writes one finished item per command, patch and MCP call, and one model call can run
-   * several of them. Once an item is seen, items are what is counted and the raw calls are not.
+   * Kinds of tool this Codex writes finished items for. Which ones differs by version (some write items
+   * for patches and MCP calls but not for commands), so raw calls are left out kind by kind.
    */
-  private toolItems = false
+  private readonly itemKinds = new Set<string>()
   private readonly pending = new Map<string, RawCall>()
 
-  constructor(private readonly onEvent: (e: ParserEvent) => void = () => {}) {}
+  constructor(
+    private readonly onEvent: (e: ParserEvent) => void = () => {},
+    /** Makes ids this parser has to invent unique across sessions. */
+    private readonly scope = ''
+  ) {}
 
   get usageKnown(): boolean {
     return this.requests > 0
@@ -177,14 +195,18 @@ export class CodexParser implements SessionStats {
     const total = obj(info.total_token_usage) as Usage | null
     if (total) {
       const sum = num(total.total_tokens) || num(total.input_tokens) + num(total.output_tokens)
-      if (sum === this.lastTotal) return
+      if (sum === this.lastTotal) {
+        // Not a request. After a compaction Codex restates the context's size this way.
+        this.ctxTokens = contextOf(last) || this.ctxTokens
+        return
+      }
       this.lastTotal = sum
     }
     const input = num(last.input_tokens)
     const output = num(last.output_tokens)
     this.requests++
     this.outTokens += output
-    this.ctxTokens = input + output
+    this.ctxTokens = contextOf(last)
     this.lastCacheHit = input > 0 ? Math.min(100, (num(last.cached_input_tokens) / input) * 100) : null
   }
 
@@ -253,23 +275,24 @@ export class CodexParser implements SessionStats {
       name = 'view_image'
       summary = str(item.path) ? shortPath(str(item.path), this.cwd) : ''
     } else return
-    // From here on items are the count; model calls still waiting for their output are not counted too.
-    this.toolItems = true
-    this.pending.clear()
-    const id = str(item.id) || `codex-item-${this.rows}`
+    const id = str(item.id) || `codex-item-${this.scope}-${this.rows}`
+    // The raw calls of this kind are these same calls: the item is the one that counts.
+    this.itemKinds.add(type)
+    for (const [callId, call] of this.pending) if (callId === id || call.kind === type) this.pending.delete(callId)
     const use: ToolUse = { id, name, summary, at: startedAt && startedAt <= at ? startedAt : at }
     this.finished(use, { isError: failed, denied: status === 'declined', at }, edits)
   }
 
-  /** A model's tool call, for Codex versions that write no tool items: counted when its output arrives. */
+  /** A model's tool call, for kinds of tool this Codex writes no items for: counted when its output arrives. */
   private raw(p: Obj, at: number): void {
     const type = str(p.type)
     const id = str(p.call_id)
     if (type === 'function_call' || type === 'custom_tool_call' || type === 'local_shell_call') {
       this.knownRows++
-      if (this.toolItems || !id) return
       const called = str(p.name) || (type === 'local_shell_call' ? 'shell' : 'tool')
       const ns = str(p.namespace)
+      const kind = rawKind(type, called, ns)
+      if (!id || !kind || this.itemKinds.has(kind)) return
       const name = ns.startsWith('mcp__') ? `${ns}__${called}` : called
       let summary: string
       let edits = 0
@@ -283,14 +306,13 @@ export class CodexParser implements SessionStats {
         const command = Array.isArray(a.command) ? a.command.map(str).join(' ') : str(a.command) || str(a.cmd)
         summary = command ? summarizeTool('shell', { command }) : summarizeTool(name, a, this.cwd) || oneLine(mask(str(p.input)))
       }
-      this.pending.set(id, { use: { id, name, summary, at }, edits })
+      this.pending.set(id, { kind, use: { id, name, summary, at }, edits })
       if (this.pending.size > 200) this.pending.delete(this.pending.keys().next().value as string)
     } else if (type === 'function_call_output' || type === 'custom_tool_call_output' || type === 'local_shell_call_output') {
       this.knownRows++
       const call = this.pending.get(id)
       if (!call) return
       this.pending.delete(id)
-      if (this.toolItems) return
       this.finished(call.use, { isError: outputFailed(p.output), denied: false, at }, call.edits)
     } else if (type === 'message' || type === 'reasoning') this.knownRows++
   }
@@ -313,6 +335,11 @@ export class CodexParser implements SessionStats {
     if (!files.length) return ''
     return oneLine(mask(shortPath(files[0], this.cwd) + (files.length > 1 ? ` +${files.length - 1} more` : '')))
   }
+}
+
+/** The context a usage record stands for; a restated size comes as a total with no input or output. */
+function contextOf(u: Usage): number {
+  return num(u.input_tokens) + num(u.output_tokens) || num(u.total_tokens)
 }
 
 /** A function call's arguments are a JSON string. */

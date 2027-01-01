@@ -55,9 +55,10 @@ export class RolloutLocator implements SessionLocator {
     return null
   }
 
-  /** Forgets the folder list, so a changed folder setting is searched at once. */
+  /** Forgets what it listed and found, so a changed folder setting is searched at once. */
   reset(): void {
     this.listedAt = 0
+    this.found.clear()
   }
 }
 

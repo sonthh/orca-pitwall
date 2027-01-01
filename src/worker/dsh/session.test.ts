@@ -12,7 +12,7 @@ import { ZSTD_SUPPORTED } from './zstd'
 const ID = 'bf6c74fd-eca4-4bae-ae4a-1164b685202f'
 const compress = (zlib as { zstdCompressSync?: (b: Uint8Array) => Buffer }).zstdCompressSync
 const frame = (lines: string[]) => compress!(Buffer.from(lines.join('\n') + '\n', 'utf8'))
-const sinks: ReaderSinks = { tool() {}, result() {}, event() {} }
+const sinks: ReaderSinks = { tool() {}, result() {}, event() {}, reset() {} }
 
 function setup(name: string) {
   const root = mkdtempSync(join(tmpdir(), 'pitwall-dsh-'))

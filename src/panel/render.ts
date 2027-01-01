@@ -135,11 +135,11 @@ export function renderAlerts(s: Snapshot, now: number, t: Strings = EN): string 
   const rows = [
     ...asking.map(
       (g) =>
-        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.wants(esc(nameOf(s, g.agentKey, t)), `<code>${esc(g.tool)}</code>`)}</span><span class="right sub-t">${since(g.at, now)}</span></div>${g.summary ? `<div class="what" title="${esc(g.summary)}">${esc(g.summary)}</div>` : ''}<div class="alert-foot"><span class="hint">${esc(t.answerInTerminal)}</span>${goButton(s, g.agentKey, t.goToTerminal, t)}</div></div>`
+        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.wants(esc(nameOf(s, g.agentKey, t)), `<code>${esc(g.tool)}</code>`)}</span><span class="right sub-t">${since(g.at, now)}</span></div>${g.summary ? `<div class="what" title="${esc(g.summary)}">${esc(g.summary)}</div>` : ''}<div class="alert-foot"><span class="hint">${esc(s.agents.find((a) => a.key === g.agentKey)?.inChat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, g.agentKey, t.goToTerminal, t)}</div></div>`
     ),
     ...blockedAgents.map(
       (a) =>
-        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.waitsForYou(esc(a.title || a.workspaceName))}</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">${esc(a.chat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, a.key, t.goToTerminal, t)}</div></div>`
+        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.waitsForYou(esc(a.title || a.workspaceName))}</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">${esc(a.inChat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, a.key, t.goToTerminal, t)}</div></div>`
     ),
     ...full.map(
       (a) =>
@@ -321,7 +321,7 @@ function stateBadge(a: AgentView, now: number, t: Strings): string {
 /** A working agent whose transcript has gone still: what tells "busy" from "maybe stuck". */
 function quietPill(a: AgentView, now: number, t: Strings): string {
   if (!a.quietSince || a.state !== 'working') return ''
-  return `<span class="pill warn quiet" title="${esc(t.quietTip)}">${t.quiet(since(a.quietSince, now))}</span>`
+  return `<span class="pill warn quiet" title="${esc(t.quietTip)}">${t.quiet(`<span data-quiet="${a.quietSince}">${esc(fmtUntil(now - a.quietSince))}</span>`)}</span>`
 }
 
 function onlyButton(a: AgentView, ui: UiState, t: Strings): string {
@@ -339,7 +339,7 @@ function agentCard(a: AgentView, s: Snapshot, ui: UiState, now: number, collapsi
   </div>`
   const unknown = a.formatUnknown ? `<div class="block small bad-t">${esc(t.unknownFormat)}</div>` : a.undecodable ? `<div class="block small bad-t">${esc(t.undecodable)}</div>` : ''
   // Without a transcript: still being read, expected but not here yet, or from an agent Pitwall cannot read.
-  const waiting = a.loading ? t.readingTranscript : a.undecodable ? '' : a.chat ? t.chatOnly : (a.hasAdapter ?? a.agentKind === 'claude') ? t.waitingForTranscript : t.orcaOnly
+  const waiting = a.loading ? t.readingTranscript : a.undecodable ? '' : a.noSession ? t.chatOnly : (a.hasAdapter ?? a.agentKind === 'claude') ? t.waitingForTranscript : t.orcaOnly
   const body =
     unknown +
     (a.source === 'transcript'

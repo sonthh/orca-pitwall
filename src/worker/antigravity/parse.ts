@@ -43,7 +43,11 @@ export class AntigravityParser implements SessionStats {
   /** The newest step whose calls were counted: a step is written again as its status changes. */
   private counted = -1
 
-  constructor(private readonly onEvent: (e: ParserEvent) => void = () => {}) {}
+  constructor(
+    private readonly onEvent: (e: ParserEvent) => void = () => {},
+    /** Steps are numbered per session: this keeps two sessions' calls apart. */
+    private readonly scope = ''
+  ) {}
 
   formatUnknown(): boolean {
     return this.rows > 40 && this.knownRows === 0
@@ -107,7 +111,7 @@ export class AntigravityParser implements SessionStats {
       if (!this.turn) this.turn = newTurn(at)
       for (const [i, c] of calls.entries()) {
         const name = str(obj(c)?.name).trim() || 'tool'
-        const use: ToolUse = { id: `agy-${step}-${i}`, name, summary: summary(name, obj(obj(c)?.args) ?? {}), at }
+        const use: ToolUse = { id: `agy-${this.scope}-${step}-${i}`, name, summary: summary(name, obj(obj(c)?.args) ?? {}), at }
         this.turn.tools++
         this.open.set(step + 1 + i, use)
         this.onTool(use)

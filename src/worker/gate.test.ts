@@ -94,3 +94,18 @@ test('a call the hook and the transcript number differently is one entry, and th
   g.transcriptUse('s:a', { id: 'exec-3', name: 'shell', summary: 'date', at: 60_000 }, false, true)
   assert.equal(g.size, 5)
 })
+
+test('parallel calls are matched by what they run, and one that waited on the person is still one call', () => {
+  const g = new Gate()
+  g.before('s:a', { callId: 'h1', tool: 'Bash', input: { command: 'npm test' } }, 10_000)
+  g.before('s:a', { callId: 'h2', tool: 'Bash', input: { command: 'ls' } }, 10_001)
+  g.transcriptUse('s:a', { id: 'x2', name: 'shell', summary: 'ls', at: 10_000 }, false, true)
+  g.transcriptResult('x2', { isError: false, denied: false, at: 10_100 })
+  g.transcriptUse('s:a', { id: 'x1', name: 'shell', summary: 'npm test', at: 10_001 }, false, true)
+  g.transcriptResult('x1', { isError: true, denied: false, at: 12_000 })
+  assert.deepEqual(g.list().map((e) => `${e.summary} ${e.state}`), ['npm test error', 'ls ok'])
+  // Asked for at 20 s, allowed and started at 50 s.
+  g.before('s:a', { callId: 'h3', tool: 'Bash', input: { command: 'make deploy' } }, 20_000)
+  g.transcriptUse('s:a', { id: 'x3', name: 'shell', summary: 'make deploy', at: 50_000 }, false, true)
+  assert.equal(g.size, 3)
+})

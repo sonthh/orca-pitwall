@@ -64,7 +64,18 @@ function mountShell(): void {
   })
 }
 
+let toldLocale = ''
+
+/** The worker writes the status bar and cannot ask Orca for its language: tell it, and again when it changes. */
+function tellLocale(): void {
+  const locale = appLocale()
+  if (!locale || locale === toldLocale) return
+  toldLocale = locale
+  void request(() => orca.plugin.request('pitwall.locale', { locale }))
+}
+
 function draw(): void {
+  tellLocale()
   if (!loaded) {
     parts.agents.innerHTML = `<div class="muted small" style="padding:20px 4px">${strings(resolveLocale(snap.language, appLocale())).loading}</div>`
     return
@@ -105,6 +116,9 @@ function tickClocks(): void {
   })
   document.querySelectorAll<HTMLElement>('[data-ago]').forEach((el) => {
     el.textContent = fmtDuration(now - Number(el.dataset.ago))
+  })
+  document.querySelectorAll<HTMLElement>('[data-quiet]').forEach((el) => {
+    el.textContent = fmtUntil(now - Number(el.dataset.quiet))
   })
   document.querySelectorAll<HTMLElement>('[data-until]').forEach((el) => {
     el.textContent = fmtUntil(Number(el.dataset.until) - now)
@@ -203,8 +217,6 @@ function onClick(e: MouseEvent): void {
 
 mountShell()
 draw()
-// The worker writes the status bar and cannot ask Orca for its language: tell it, before the first snapshot.
-if (appLocale()) void request(() => orca.plugin.request('pitwall.locale', { locale: appLocale() }))
 orca.plugin.on('pitwall.snapshot', (s) => accept(s))
 void request(() => orca.plugin.request('pitwall.snapshot')).then((s) => s && accept(s))
 setInterval(tickClocks, 1000)

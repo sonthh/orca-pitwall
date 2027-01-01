@@ -106,6 +106,7 @@ What the cards other than Claude Code's leave out, and why:
 
 - **No cost.** They run on a plan, a key or a gateway Pitwall cannot price. An empty cost, not a guessed one.
 - **No context gauge for DeepSeek Harness and Antigravity CLI.** DeepSeek Harness records its window but no token counts; Antigravity's transcript names no window. Codex records both.
+- **Sessions Codex has compressed** (`.jsonl.zst`, which it does to old ones) are not read; such an agent shows its state and "Waiting for its transcript…".
 - **No subagents or background work.** Those are read for Claude Code only.
 - **Tool calls from the transcript arrive finished.** Codex writes a command once it has ended, so the list shows it with its outcome; a call still running shows when Orca's hook reports it.
 - **DeepSeek Harness and Antigravity CLI have not been tried against a real install.** They follow a description of the format (DeepSeek Harness) and the fields Orca itself reads (Antigravity CLI), tested with invented sessions. If a card shows wrong numbers or stays on "Waiting for its transcript…", please open an issue.

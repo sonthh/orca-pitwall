@@ -63,8 +63,10 @@ export interface AgentView {
   source: 'transcript' | 'orca-only'
   /** Pitwall has a transcript reader for this kind of agent; when it has none the card says so. */
   hasAdapter?: boolean
-  /** An agent in an Orca chat Orca gives no session for: there is a state and nothing to look a transcript up by. */
-  chat?: boolean
+  /** It runs in an Orca chat, not a terminal: that is where to answer it. */
+  inChat?: boolean
+  /** Orca gives no session for it: there is a state and nothing to look a transcript up by. */
+  noSession?: boolean
   /** The transcript was found but cannot be decoded on this machine. */
   undecodable?: boolean
   /** Working, and its transcript has not grown since this time: a long command, or a stuck one. */

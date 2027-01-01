@@ -158,3 +158,32 @@ test('rows it does not know are skipped, and a transcript of only those says so'
   ok.line(c.turnContext(0))
   assert.equal(ok.formatUnknown(), false)
 })
+
+test('a Codex that writes items for patches but not for commands: every call counts once', () => {
+  const { p } = parse([
+    c.taskStarted(0),
+    c.functionCall(1, 'call_a', 'exec_command', { cmd: 'ls' }),
+    c.functionOutput(2, 'call_a'),
+    c.functionCall(3, 'call_b', 'exec_command', { cmd: 'sleep 5' }),
+    c.customCall(4, 'call_p', 'apply_patch', '*** Begin Patch\n*** Update File: a.ts\n*** End Patch'),
+    c.fileChange(5, 'call_p', ['a.ts']),
+    c.customOutput(5, 'call_p'),
+    c.functionOutput(6, 'call_b', 1),
+    c.functionCall(7, 'call_c', 'exec_command', { cmd: 'npm test' }),
+    c.functionOutput(8, 'call_c', 1)
+  ])
+  const t = p.turnView()!
+  assert.deepEqual([t.tools, t.edits, t.errors], [4, 1, 2])
+})
+
+test('the code mode wrapper is not a call of its own, even before the first item', () => {
+  const { p } = parse([c.taskStarted(0), c.customCall(1, 'w1', 'exec', 'text("hi")'), c.customOutput(2, 'w1'), c.customCall(3, 'w2', 'exec', 'tools.exec_command(…)'), c.command(4, 'exec-1', 'ls'), c.customOutput(5, 'w2')])
+  assert.equal(p.turnView()!.tools, 1)
+})
+
+test('a context size restated after a compaction moves the gauge without counting a request', () => {
+  const { p } = parse([c.taskStarted(0), c.tokens(1, { input: 240_000, output: 1000 }, 241_000)])
+  p.line(JSON.stringify({ timestamp: new Date(c.codexMs(2)).toISOString(), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 241_000 }, last_token_usage: { input_tokens: 0, output_tokens: 0, total_tokens: 12_000 }, model_context_window: 475_000 } } }))
+  assert.equal(p.ctxTokens, 12_000)
+  assert.equal(p.requests, 1)
+})

@@ -63,3 +63,14 @@ test('system messages and unknown rows are skipped, and only those means an unkn
   for (let i = 0; i < 50; i++) unknown.line(row(i, i, 'SOMETHING_NEW'))
   assert.equal(unknown.formatUnknown(), true)
 })
+
+test('two sessions at the same step give their calls different ids', () => {
+  const ids = ['session-a', 'session-b'].map((scope) => {
+    let id = ''
+    const p = new AntigravityParser(() => {}, scope)
+    p.onTool = (u) => (id = u.id)
+    p.line(row(1, 1, 'PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] }))
+    return id
+  })
+  assert.notEqual(ids[0], ids[1])
+})

@@ -21,7 +21,7 @@ function setup() {
   const uses: ToolUse[] = []
   const results = new Map<string, ToolResult>()
   const events: ParserEvent[] = []
-  const sinks: ReaderSinks = { tool: (u) => uses.push(u), result: (id, r) => results.set(id, r), event: (e) => events.push(e) }
+  const sinks: ReaderSinks = { tool: (u) => uses.push(u), result: (id, r) => results.set(id, r), event: (e) => events.push(e), reset() {} }
   return { root, file: join(day, `rollout-2026-01-01T10-00-00-${ID}.jsonl`), locator: new RolloutLocator(() => root), session: new CodexSession(ID, 's:' + ID, sinks), uses, results, events }
 }
 
@@ -62,6 +62,32 @@ test('a rewritten rollout is read from the start with fresh totals', async () =>
     assert.equal(await session.poll(locator), true)
     assert.equal(session.parser.requests, 1)
     assert.equal(session.parser.ctxTokens, 105)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a retry while the file is being looked up does not read it twice', async () => {
+  const { root, file, session } = setup()
+  try {
+    writeFileSync(file, [c.taskStarted(0), c.tokens(1, { input: 100, output: 5 }, 105)].join('\n') + '\n')
+    const slow = { find: () => new Promise<string>((r) => setTimeout(() => r(file), 20)) }
+    const first = session.poll(slow)
+    session.retry()
+    await Promise.all([first, session.poll(slow)])
+    assert.equal(session.parser.requests, 1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the 501st recent call gets its result like any other', async () => {
+  const { root, file, locator, session, results } = setup()
+  try {
+    const now = Date.now()
+    writeFileSync(file, Array.from({ length: 510 }, (_, i) => commandAt(now - 1000, 'exec-' + i, 'ls')).join('\n') + '\n')
+    await session.poll(locator)
+    assert.equal(results.size, 510)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

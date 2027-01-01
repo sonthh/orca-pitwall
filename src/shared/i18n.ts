@@ -326,5 +326,6 @@ export function strings(locale: Locale): Strings {
  */
 export function resolveLocale(setting: unknown, appLocale: unknown): Locale {
   if (setting === 'en' || setting === 'zh-CN') return setting
-  return typeof appLocale === 'string' && /^zh\b/i.test(appLocale) ? 'zh-CN' : 'en'
+  // Simplified only: Traditional Chinese (zh-Hant, zh-TW, zh-HK, zh-MO) has no table.
+  return typeof appLocale === 'string' && /^zh\b/i.test(appLocale) && !/[-_](hant|tw|hk|mo)\b/i.test(appLocale) ? 'zh-CN' : 'en'
 }

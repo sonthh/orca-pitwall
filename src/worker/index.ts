@@ -136,8 +136,17 @@ export class Pitwall {
     return {
       tool: (use) => this.gate.transcriptUse(agentKey, use, false, true),
       result: (id, res) => this.gate.transcriptResult(id, res),
-      event: (e) => this.pushLog({ at: e.at, agentKey, kind: e.kind, text: e.text })
+      event: (e) => this.pushLog({ at: e.at, agentKey, kind: e.kind, text: e.text }),
+      reset: () => this.forget(agentKey)
     }
+  }
+
+  /** Drops an agent's tool calls and activity: it is gone, or its transcript is read again from the start. */
+  private forget(agentKey: string): void {
+    this.gate.forget(agentKey)
+    const keep = this.log.filter((e) => e.agentKey !== agentKey)
+    if (keep.length !== this.log.length) this.log.splice(0, this.log.length, ...keep)
+    this.dirty = true
   }
 
   /** The words for the status bar and command results, in the language the panel draws in. */
@@ -179,16 +188,20 @@ export class Pitwall {
     const dshHome = typeof s.dshHome === 'string' ? s.dshHome : ''
     const antigravityHome = typeof s.antigravityHome === 'string' ? s.antigravityHome : ''
     const moved: (SessionLocator & { reset?(): void })[] = []
-    if (codexHome !== this.codexHome) moved.push(this.rollouts)
-    if (dshHome !== this.dshHome) moved.push(this.dshSessions)
-    if (antigravityHome !== this.antigravityHome) moved.push(this.agySessions)
+    if (codexDir(codexHome) !== codexDir(this.codexHome)) moved.push(this.rollouts)
+    if (dshDir(dshHome) !== dshDir(this.dshHome)) moved.push(this.dshSessions)
+    if (antigravityDir(antigravityHome) !== antigravityDir(this.antigravityHome)) moved.push(this.agySessions)
     this.antigravityHome = antigravityHome
     this.codexHome = codexHome
     this.dshHome = dshHome
     // Sessions of an agent whose folder changed are read from the new one, from the start.
     for (const locator of moved) {
       locator.reset?.()
-      for (const t of this.tracked.values()) if (t.locator === locator && t.sessionId) t.tx = this.adapterFor(t.agentKind)?.open(t.sessionId, t.key) ?? null
+      for (const t of this.tracked.values()) {
+        if (t.locator !== locator || !t.sessionId) continue
+        this.forget(t.key)
+        t.tx = this.adapterFor(t.agentKind)?.open(t.sessionId, t.key) ?? null
+      }
     }
     this.language = s.language === 'en' || s.language === 'zh-CN' ? s.language : 'auto'
     this.dirty = true
@@ -213,10 +226,10 @@ export class Pitwall {
   /** Whether the set of quiet agents changed: time alone makes an agent quiet, with nothing else to redraw for. */
   private quietChanged(): boolean {
     const now = Date.now()
-    const readers = [...this.tracked.values()].map((t) => [t.key, t.state, t.tx] as const)
-    for (const e of this.remote.entries.values()) readers.push([e.key, e.file.status === 'busy' ? 'working' : 'done', e.claude])
+    const readers = [...this.tracked.values()].map((t) => [t.key, t.state, t.tx, t.stateSince] as [string, AgentState, TranscriptReader | null, number])
+    for (const e of this.remote.entries.values()) readers.push([e.key, e.file.status === 'busy' ? 'working' : 'done', e.claude, e.file.statusUpdatedAt ?? 0])
     const keys = readers
-      .filter(([, state, tx]) => quietSince(state, tx, now) !== null)
+      .filter(([, state, tx, since]) => quietSince(state, tx, now, since) !== null)
       .map(([key]) => key)
       .join('|')
     if (keys === this.quietKeys) return false
@@ -266,12 +279,22 @@ export class Pitwall {
     // A failed host call must not read as "no agents": that would drop every session and re-read
     // every transcript from the start. Only a complete answer may remove agents.
     let complete = true
+    /** Workspaces that did not answer: only their own agents are kept, the rest of the answer still counts. */
+    const silent = new Set<string>()
     const call = async <T>(name: string, params: unknown, empty: T): Promise<T> => {
       try {
         return (await host.call(name as never, params as never)) as T
       } catch {
         complete = false
         return empty
+      }
+    }
+    const agentsIn = async (workspaceId: string): Promise<AgentRow[]> => {
+      try {
+        return ((await host.call('agents.list' as never, { workspaceId } as never)) as { agents: AgentRow[] }).agents
+      } catch {
+        silent.add(workspaceId)
+        return []
       }
     }
     if (scope === 'focused') {
@@ -284,8 +307,8 @@ export class Pitwall {
       this.focusedWorkspace = ctx?.workspaceId ?? null
       if (ctx) {
         const titles = new Map((ctx.terminals ?? []).map((t) => [t.id, t.title ?? '']))
-        const res = await call<{ agents: AgentRow[] }>('agents.list', ctx.workspaceId ? { workspaceId: ctx.workspaceId } : undefined, { agents: [] })
-        for (const a of res.agents) this.upsert(a, ctx.workspaceId ?? null, ctx.displayName ?? '', ctx.branch || null, seen, titles)
+        const agents = ctx.workspaceId ? await agentsIn(ctx.workspaceId) : (await call<{ agents: AgentRow[] }>('agents.list', undefined, { agents: [] })).agents
+        for (const a of agents) this.upsert(a, ctx.workspaceId ?? null, ctx.displayName ?? '', ctx.branch || null, seen, titles)
       }
       this.note = ctx ? null : 'noWorkspace'
       this.focusedPath = ctx?.workspaceId ? await this.workspacePath(ctx.workspaceId) : null
@@ -295,15 +318,15 @@ export class Pitwall {
       }>('workspace.list', { includeStatus: true }, { workspaces: [] })
       const live = res.workspaces.filter((w) => (w.status?.terminalCount ?? 0) > 0).slice(0, 24)
       for (const w of [...live, ...this.chatCandidates(res.workspaces.filter((w) => !w.status?.terminalCount))]) {
-        const r = await call<{ agents: AgentRow[] }>('agents.list', { workspaceId: w.id }, { agents: [] })
-        if (!w.status?.terminalCount) {
-          if (r.agents.length) this.chatWorkspaces.add(w.id)
+        const agents = await agentsIn(w.id)
+        if (!w.status?.terminalCount && !silent.has(w.id)) {
+          if (agents.length) this.chatWorkspaces.add(w.id)
           else this.chatWorkspaces.delete(w.id)
         }
-        if (!r.agents.length) continue
+        if (!agents.length) continue
         const tl = await call<{ terminals: { id: string; title?: string }[] }>('terminal.list', { workspaceId: w.id }, { terminals: [] })
         const titles = new Map(tl.terminals.map((t) => [t.id, t.title ?? '']))
-        for (const a of r.agents) this.upsert(a, w.id, w.name, w.branch, seen, titles)
+        for (const a of agents) this.upsert(a, w.id, w.name, w.branch, seen, titles)
       }
       this.note = null
     }
@@ -315,11 +338,10 @@ export class Pitwall {
     }
     if (!complete) return
     for (const [key, t] of this.tracked)
-      if (!seen.has(key)) {
+      if (!seen.has(key) && !(t.workspaceId && silent.has(t.workspaceId))) {
         this.tracked.delete(key)
         if (t.terminalId) this.byTerminal.delete(t.terminalId)
-        this.gate.forget(key)
-        this.dirty = true
+        this.forget(key)
       }
   }
 
@@ -556,9 +578,10 @@ export class Pitwall {
       stateSince: t.stateSince,
       source: has ? 'transcript' : 'orca-only',
       hasAdapter: !!this.adapterFor(t.agentKind),
-      chat: !t.terminalId && !t.sessionId,
+      inChat: !t.terminalId,
+      noSession: !t.terminalId && !t.sessionId,
       undecodable: !!c?.undecodable,
-      quietSince: has ? quietSince(state, c, now) : null,
+      quietSince: has ? quietSince(state, c, now, t.stateSince) : null,
       formatUnknown: !!p?.formatUnknown(),
       loading,
       model: p?.model ?? null,
@@ -620,7 +643,7 @@ export class Pitwall {
       agents,
       gate: this.gate.list(160, (e) => keys.has(e.agentKey)),
       log: this.log.filter((e) => keys.has(e.agentKey)).slice(-60),
-      note: agents.length === 0 ? (this.note ?? 'noAgents') : this.note,
+      note: agents.length === 0 ? (this.note ?? (this.scope === 'all' ? null : 'noAgents')) : this.note,
       remote,
       remoteNote: this.scope === 'focused' && !this.focusedPath && remote.length ? 'everyFolder' : null
     }
@@ -788,9 +811,10 @@ export function fitSnapshot(snap: Snapshot, limit = POST_LIMIT): Snapshot {
 }
 
 /** Since when a working agent's transcript has been still, when that is long enough to say so; else null. */
-function quietSince(state: AgentState, tx: TranscriptReader | null, now: number): number | null {
+function quietSince(state: AgentState, tx: TranscriptReader | null, now: number, stateSince: number): number | null {
   if (state !== 'working' || !tx || !tx.found || tx.loading) return null
-  const last = tx.lastActivity()
+  // Time spent idle or waiting on the person before this work began is not quiet.
+  const last = tx.lastActivity() && Math.max(tx.lastActivity(), stateSince)
   return last > 0 && now - last > QUIET_MS ? last : null
 }
 
@@ -839,6 +863,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('pitwall.reset', async () => pw.reset())
   orca.panels.handle('pitwall.focus', async ({ key }) => pw.focus(String(key ?? '')))
   orca.panels.handle('pitwall.locale', async ({ locale }) => {
+    await ready
     pw.setAppLocale(String(locale ?? ''))
     return { ok: true as const }
   })
