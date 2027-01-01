@@ -248,3 +248,39 @@ test('a transcript written only once the agent starts working is found then, not
   await worker.deactivate()
   rmSync(h.root, { recursive: true })
 })
+
+test('an Antigravity agent is read from its brain folder, with no invented context gauge', async () => {
+  const h = homes()
+  const id = 'eeeeeeee-1111-2222-3333-444444444444'
+  const logs = join(h.root, 'agy', 'brain', id, '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+  const at = iso(c.codexMs(0))
+  writeFileSync(
+    join(logs, 'transcript.jsonl'),
+    [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at, content: '<USER_REQUEST>tidy up</USER_REQUEST>' },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, model: 'gemini-3-pro', tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] }
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n'
+  )
+  const { worker } = await mounted({ antigravityHome: join(h.root, 'agy') }, [agent('t1', 'antigravity', id)])
+  const a = ((await worker.request('pitwall.snapshot')) as Snapshot).agents[0]
+  assert.equal(a.source, 'transcript')
+  assert.equal(a.model, 'gemini-3-pro')
+  assert.equal(a.turn!.prompt, 'tidy up')
+  assert.equal(a.turn!.tools, 1)
+  assert.equal(a.ctxWindow, 0)
+  assert.equal(a.costUsd, null)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})
+
+test('a Codex session that never names its window gets no gauge, not a window from the Claude table', async () => {
+  const h = homes()
+  writeFileSync(h.rollout, [c.turnContext(0), c.tokens(1, { input: 1000, output: 10 }, 1010, 0)].join('\n') + '\n')
+  const { worker } = await mounted({ codexHome: h.codex }, [agent('t1', 'codex', CODEX)])
+  const a = ((await worker.request('pitwall.snapshot')) as Snapshot).agents[0]
+  assert.equal(a.model, 'gpt-6.2-sol')
+  assert.equal(a.ctxWindow, 0)
+  await worker.deactivate()
+  rmSync(h.root, { recursive: true })
+})

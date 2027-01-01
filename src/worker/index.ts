@@ -8,6 +8,8 @@ import { EN, resolveLocale, strings, type Strings } from '../shared/i18n'
 import type { AgentState, AgentView, BackgroundView, LogEntry, Scope, Snapshot, SubagentView, TurnView } from '../shared/types'
 import { claudeDir, compactSettings, TranscriptLocator, type CompactSettings } from './claude/files'
 import { isInside, RemoteSessions, type RemoteEntry, type RemoteSessionFile } from './claude/remote'
+import { antigravityDir, AntigravityLocator } from './antigravity/files'
+import { AntigravitySession } from './antigravity/session'
 import { ClaudeSession } from './claude/session'
 import { turnView, type Adapter, type ReaderSinks, type SessionLocator, type SessionStats, type TranscriptReader } from './adapter'
 import { codexDir, RolloutLocator } from './codex/files'
@@ -71,6 +73,7 @@ export class Pitwall {
   configDir = ''
   codexHome = ''
   dshHome = ''
+  antigravityHome = ''
   /** The Language setting, and Orca's own language as the last panel to open reported it. */
   language: Snapshot['language'] = 'auto'
   appLocale = ''
@@ -81,6 +84,7 @@ export class Pitwall {
   private readonly locator: TranscriptLocator
   private readonly rollouts: RolloutLocator
   private readonly dshSessions: DshLocator
+  private readonly agySessions: AntigravityLocator
   /** Every kind of agent Pitwall reads a transcript for. A new one is a folder next to this file and an entry here. */
   private readonly adapters: Adapter[]
   private quietKeys = ''
@@ -113,11 +117,13 @@ export class Pitwall {
     this.locator = new TranscriptLocator(() => claudeDir(this.configDir))
     this.rollouts = new RolloutLocator(() => codexDir(this.codexHome))
     this.dshSessions = new DshLocator(() => dshDir(this.dshHome))
+    this.agySessions = new AntigravityLocator(() => antigravityDir(this.antigravityHome))
     this.remote = new RemoteSessions(this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text }))
     this.adapters = [
       { kinds: ['claude'], locator: this.locator, open: (id, key) => new ClaudeSession(id, key, this.gate, (e) => this.pushLog({ at: e.at, agentKey: e.agentKey, kind: e.kind, text: e.text })) },
       { kinds: ['codex'], locator: this.rollouts, open: (id, key) => new CodexSession(id, key, this.sinks(key)) },
-      { kinds: ['dsh'], locator: this.dshSessions, open: (id, key) => new DshSession(id, key, this.sinks(key)) }
+      { kinds: ['dsh'], locator: this.dshSessions, open: (id, key) => new DshSession(id, key, this.sinks(key)) },
+      { kinds: ['antigravity'], locator: this.agySessions, open: (id, key) => new AntigravitySession(id, key, this.sinks(key)) }
     ]
   }
 
@@ -167,13 +173,17 @@ export class Pitwall {
     this.configDir = typeof s.claudeConfigDir === 'string' ? s.claudeConfigDir : ''
     const codexHome = typeof s.codexHome === 'string' ? s.codexHome : ''
     const dshHome = typeof s.dshHome === 'string' ? s.dshHome : ''
-    const moved = [codexHome !== this.codexHome ? this.rollouts : null, dshHome !== this.dshHome ? this.dshSessions : null]
+    const antigravityHome = typeof s.antigravityHome === 'string' ? s.antigravityHome : ''
+    const moved: (SessionLocator & { reset?(): void })[] = []
+    if (codexHome !== this.codexHome) moved.push(this.rollouts)
+    if (dshHome !== this.dshHome) moved.push(this.dshSessions)
+    if (antigravityHome !== this.antigravityHome) moved.push(this.agySessions)
+    this.antigravityHome = antigravityHome
     this.codexHome = codexHome
     this.dshHome = dshHome
     // Sessions of an agent whose folder changed are read from the new one, from the start.
     for (const locator of moved) {
-      if (!locator) continue
-      locator.reset()
+      locator.reset?.()
       for (const t of this.tracked.values()) if (t.locator === locator && t.sessionId) t.tx = this.adapterFor(t.agentKind)?.open(t.sessionId, t.key) ?? null
     }
     this.language = s.language === 'en' || s.language === 'zh-CN' ? s.language : 'auto'
@@ -493,6 +503,8 @@ export class Pitwall {
     if (!p || p.usageKnown === false || (!model && !reported)) return { ctxWindow: 0, ctxModelWindow: 0, ctxBasis: 'model' }
     // The window the agent itself reports for this session is the one it compacts at.
     if (reported > 0) return { ctxWindow: reported, ctxModelWindow: reported, ctxBasis: 'agent' }
+    // The model table and the Context window setting are Claude Code's: another agent's window is known only when it says so.
+    if (p.usageKnown !== undefined) return { ctxWindow: 0, ctxModelWindow: 0, ctxBasis: 'model' }
     const w = this.ctxWindow(model)
     return { ctxWindow: w.window, ctxModelWindow: modelWindow(model), ctxBasis: w.basis }
   }

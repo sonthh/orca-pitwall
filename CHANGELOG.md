@@ -4,14 +4,15 @@
 
 - **Codex.** A Codex agent's card now shows its model and effort, context against the window Codex reports for the session, how much of the last prompt came from cache, its turns (prompt, tools, edits, errors, duration) and its tool calls, read from `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`. Codex runs on a plan or a key Pitwall cannot price, so its cost stays empty. New setting **Codex folder** (empty: `$CODEX_HOME`, else `~/.codex`).
 - **DeepSeek Harness.** Its card shows model, effort, turns and tool calls, read from `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd`. That file is a series of zstd frames, which Pitwall decodes one by one as the session grows. DeepSeek Harness records no token counts, so there is no context gauge rather than a made-up one. New setting **DeepSeek Harness folder** (empty: `$DSH_HOME`, else `~/.dsh`).
+- **Antigravity CLI.** Its card shows model, turns and tool calls, read from `~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl`. No context gauge: the transcript names no window. New setting **Antigravity CLI folder**.
 - **简体中文.** The panel and the status bar are available in Simplified Chinese. New setting **Language**: Auto follows Orca's own language.
 - **Quiet.** A working agent whose transcript has not grown for three minutes is marked `quiet 4m`, so a long or stuck command stands out.
-- An agent Pitwall has no transcript reader for says so on its card; a Codex or DeepSeek Harness agent whose transcript is not on this machine says it is waiting for it.
+- An agent Pitwall has no transcript reader for says so on its card; an agent it can read whose transcript is not on this machine says it is waiting for it.
 - Fixed: **All** left out workspaces whose only agents run in an Orca chat, with no terminal open.
 - Fixed: a transcript that was rewritten shorter lost the rows read in that pass.
 - For contributors: adapters share one interface, `src/worker/adapter.ts`; panel text lives in `src/shared/i18n.ts`.
 
-No new permission. Pitwall now also reads files under `~/.codex/sessions` and `~/.dsh/sessions`, when those agents run in Orca.
+No new permission. Pitwall now also reads files under `~/.codex/sessions`, `~/.dsh/sessions` and `~/.gemini/antigravity-cli/brain`, when those agents run in Orca.
 
 ## 0.3.0
 

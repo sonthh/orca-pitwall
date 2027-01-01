@@ -193,6 +193,14 @@
         "type": "string",
         "default": "",
         "placeholder": "~/.dsh"
+      },
+      {
+        "key": "antigravityHome",
+        "title": "Antigravity CLI folder",
+        "description": "Where Antigravity CLI keeps brain/. Empty: ~/.gemini/antigravity-cli.",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/.gemini/antigravity-cli"
       }
     ]
   }

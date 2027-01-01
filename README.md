@@ -6,7 +6,7 @@
 
 Every agent you run in an Orca terminal gets a card: what it is doing, how full its context is, what it
 costs, which subagents it spawned, and every tool call it makes, as it happens. Pitwall reads Claude Code,
-Codex and DeepSeek Harness sessions; [any other agent](#agents) still gets its state and tool calls. When an agent stops to ask
+Codex, Antigravity CLI and DeepSeek Harness sessions; [any other agent](#agents) still gets its state and tool calls. When an agent stops to ask
 you for permission, Pitwall puts it at the top so it never sits waiting unseen.
 
 <p align="center"><img src="docs/pitwall-demo.gif" width="360" alt="Pitwall in demo mode: an agent asks for permission, a working agent spawns subagents, its context fills and auto-compacts"></p>
@@ -64,6 +64,7 @@ Pitwall reads; the one thing it changes is which terminal is in front, and only 
 | Files under `~/.claude` | Claude Code's session transcripts and `settings.json`, for model, tokens, cost, subagents, background work and the auto-compact window. |
 | Files under `~/.codex/sessions` | Codex's rollout transcripts, for model, effort, tokens, the context window, turns and tool calls. Nothing else under `~/.codex` is opened (not `auth.json`, not `config.toml`). |
 | Files under `~/.dsh/sessions` | DeepSeek Harness's session transcripts, for model, effort, turns and tool calls. |
+| `~/.gemini/antigravity-cli/brain/<session>/…/transcript.jsonl` | Antigravity CLI's session transcript, for model, turns and tool calls. |
 | `~/.claude/sessions/*.json` | The one small file Claude Code keeps per running session: which ones run Remote Control, their name, folder, busy or idle, and their claude.ai link. Only `<pid>.json` files are opened; the `*.key` files next to them are never read. Pitwall checks the pid is still running with `process.kill(pid, 0)`, which sends no signal and starts no process. |
 
 It never sends anything over the network, never starts a process, never types into a terminal and never
@@ -83,6 +84,7 @@ before they reach the screen, so a screenshot of Pitwall does not leak them.
 | Claude config folder | empty | Where Claude Code keeps its data. Empty means `$CLAUDE_CONFIG_DIR`, else `~/.claude`. |
 | Codex folder | empty | Where Codex keeps `sessions/`. Empty means `$CODEX_HOME`, else `~/.codex`. |
 | DeepSeek Harness folder | empty | Where DeepSeek Harness keeps `sessions/`. Empty means `$DSH_HOME`, else `~/.dsh`. |
+| Antigravity CLI folder | empty | Where Antigravity CLI keeps `brain/`. Empty means `~/.gemini/antigravity-cli`. |
 
 The Context window setting is for Claude Code. Codex reports the window of each session itself, and that is the one Pitwall uses.
 
@@ -97,19 +99,20 @@ one adapter per kind of agent:
 | Claude Code | `~/.claude/projects/<project>/<session>.jsonl` | Model, effort, context, cost, turns, subagents, background work, tool calls |
 | Codex | `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<session>.jsonl` | Model, effort, context against the window Codex reports, cache share, turns with tools, edits and errors, tool calls |
 | DeepSeek Harness | `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd` | Model, effort, turns with tools, edits and errors, tool calls |
+| Antigravity CLI | `~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` | Model, turns with tools, edits and errors, tool calls |
 | Any other | none | State and tool calls, from Orca |
 
-What the Codex and DeepSeek Harness cards leave out, and why:
+What the cards other than Claude Code's leave out, and why:
 
-- **No cost.** Both run on a plan, a key or a gateway Pitwall cannot price. An empty cost, not a guessed one.
-- **No context gauge for DeepSeek Harness.** Its transcript records the model and its window but no token counts, so there is nothing to measure. Codex records both.
+- **No cost.** They run on a plan, a key or a gateway Pitwall cannot price. An empty cost, not a guessed one.
+- **No context gauge for DeepSeek Harness and Antigravity CLI.** DeepSeek Harness records its window but no token counts; Antigravity's transcript names no window. Codex records both.
 - **No subagents or background work.** Those are read for Claude Code only.
 - **Tool calls from the transcript arrive finished.** Codex writes a command once it has ended, so the list shows it with its outcome; a call still running shows when Orca's hook reports it.
-- **DeepSeek Harness was written from a description of its format**, and tested with invented sessions shaped like it, not against a real install. If its card stays on "Waiting for its transcript…", please open an issue.
+- **DeepSeek Harness and Antigravity CLI have not been tried against a real install.** They follow a description of the format (DeepSeek Harness) and the fields Orca itself reads (Antigravity CLI), tested with invented sessions. If a card shows wrong numbers or stays on "Waiting for its transcript…", please open an issue.
 
 A transcript on another machine (an SSH workspace) is not read: the card says it is waiting for its transcript and keeps state and tool calls.
 
-The worker keeps each adapter in its own folder (`src/worker/claude/`, `codex/`, `dsh/`) behind one interface,
+The worker keeps each adapter in its own folder (`src/worker/claude/`, `codex/`, `antigravity/`, `dsh/`) behind one interface,
 `src/worker/adapter.ts`. An adapter for another agent is a new folder and one line in `src/worker/index.ts`.
 
 ## Languages
@@ -161,6 +164,7 @@ src/
   worker/      Orca events and hooks, the adapter interface, tool call tracking, pricing, masking, demo
     claude/    Claude Code transcripts (locate, parse, subagents, background) and Remote Control session files
     codex/     Codex rollouts (locate, parse)
+    antigravity/  Antigravity CLI transcripts (locate, parse)
     dsh/       DeepSeek Harness sessions (locate, zstd frames, parse)
   panel/       the sidebar page: pure render functions, styles, bootstrap
 test/          builders for synthetic transcript rows

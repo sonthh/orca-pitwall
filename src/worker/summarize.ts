@@ -43,10 +43,10 @@ export function oneLine(text: string, max = 90): string {
 
 export function familyOf(tool: string): ToolFamily {
   if (tool.startsWith('mcp__')) return 'mcp'
-  if (/^(Read|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|Glob|Grep|LS|apply_patch|read_file|write_file|edit_file)$/i.test(tool)) return 'file'
-  if (/^(Bash|BashOutput|KillBash|KillShell|PowerShell|shell|exec_command|local_shell|Monitor)$/i.test(tool)) return 'shell'
-  if (/^(WebFetch|WebSearch|web_search|web_fetch)$/i.test(tool)) return 'web'
-  if (/^(Agent|Task|SendMessage|TaskCreate|TaskUpdate|TaskStop|Workflow)$/i.test(tool)) return 'agent'
+  if (/^(Read|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|Glob|Grep|LS|apply_patch|read_file|write_file|edit_file|multi_edit|write_to_file|replace_file_content|multi_replace_file_content|view_file|list_dir|grep_search|find_by_name)$/i.test(tool)) return 'file'
+  if (/^(Bash|BashOutput|KillBash|KillShell|PowerShell|shell|exec_command|local_shell|write_stdin|pwsh|run_command|Monitor)$/i.test(tool)) return 'shell'
+  if (/^(WebFetch|WebSearch|web_search|web_fetch|search_web|read_url_content)$/i.test(tool)) return 'web'
+  if (/^(Agent|Task|SendMessage|TaskCreate|TaskUpdate|TaskStop|Workflow|invoke_subagent)$/i.test(tool)) return 'agent'
   return 'other'
 }
 

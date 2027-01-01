@@ -1,5 +1,5 @@
 // The snapshot the worker sends to every open Pitwall panel. Agent-neutral: an adapter (Claude Code,
-// Codex, DeepSeek Harness) fills the transcript-based fields; Orca itself fills state and tool calls.
+// Codex, Antigravity CLI, DeepSeek Harness) fills the transcript-based fields; Orca itself fills state and tool calls.
 import type { Locale } from './i18n'
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done' | 'unknown'
