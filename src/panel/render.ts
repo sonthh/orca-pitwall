@@ -139,7 +139,7 @@ export function renderAlerts(s: Snapshot, now: number, t: Strings = EN): string 
     ),
     ...blockedAgents.map(
       (a) =>
-        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.waitsForYou(esc(a.title || a.workspaceName))}</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">${esc(t.answerInTerminal)}</span>${goButton(s, a.key, t.goToTerminal, t)}</div></div>`
+        `<div class="alert"><div class="row"><span class="badge-warn">${esc(t.needsYou)}</span><span class="ell">${t.waitsForYou(esc(a.title || a.workspaceName))}</span><span class="right sub-t">${since(a.stateSince, now)}</span></div><div class="alert-foot"><span class="hint">${esc(a.chat ? t.answerInChat : t.answerInTerminal)}</span>${goButton(s, a.key, t.goToTerminal, t)}</div></div>`
     ),
     ...full.map(
       (a) =>
@@ -339,7 +339,7 @@ function agentCard(a: AgentView, s: Snapshot, ui: UiState, now: number, collapsi
   </div>`
   const unknown = a.formatUnknown ? `<div class="block small bad-t">${esc(t.unknownFormat)}</div>` : a.undecodable ? `<div class="block small bad-t">${esc(t.undecodable)}</div>` : ''
   // Without a transcript: still being read, expected but not here yet, or from an agent Pitwall cannot read.
-  const waiting = a.loading ? t.readingTranscript : a.undecodable ? '' : (a.hasAdapter ?? a.agentKind === 'claude') ? t.waitingForTranscript : t.orcaOnly
+  const waiting = a.loading ? t.readingTranscript : a.undecodable ? '' : a.chat ? t.chatOnly : (a.hasAdapter ?? a.agentKind === 'claude') ? t.waitingForTranscript : t.orcaOnly
   const body =
     unknown +
     (a.source === 'transcript'

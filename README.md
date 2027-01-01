@@ -110,6 +110,8 @@ What the cards other than Claude Code's leave out, and why:
 - **Tool calls from the transcript arrive finished.** Codex writes a command once it has ended, so the list shows it with its outcome; a call still running shows when Orca's hook reports it.
 - **DeepSeek Harness and Antigravity CLI have not been tried against a real install.** They follow a description of the format (DeepSeek Harness) and the fields Orca itself reads (Antigravity CLI), tested with invented sessions. If a card shows wrong numbers or stays on "Waiting for its transcript…", please open an issue.
 
+An agent in an **Orca chat** rather than a terminal shows its state. Orca may give no session id for it, and then Pitwall cannot find its transcript; the card says so. In **All**, a chat started in a workspace with no terminal can take a little while to appear.
+
 A transcript on another machine (an SSH workspace) is not read: the card says it is waiting for its transcript and keeps state and tool calls.
 
 The worker keeps each adapter in its own folder (`src/worker/claude/`, `codex/`, `antigravity/`, `dsh/`) behind one interface,

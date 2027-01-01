@@ -199,39 +199,41 @@ test('language: the setting travels in the snapshot, and the status bar follows 
   rmSync(h.root, { recursive: true })
 })
 
-test('All shows an agent in an Orca chat, which has no terminal, and keeps it over refreshes', async () => {
+test('an agent in an Orca chat shows in All and This, though Orca gives it no terminal and no session', async () => {
   const h = homes()
-  writeFileSync(h.rollout, [c.taskStarted(0), c.turnContext(0), c.userMessage(1, 'asked in a chat')].join('\n') + '\n')
+  // As Orca 1.4.329 reports it: the workspace is inactive with no terminal, the agent has neither id.
+  const chat = { terminalId: null, title: null, agent: 'claude', state: 'working', stateStartedAt: 1, sessionId: null }
+  const idle = (id: string) => ({ id, kind: 'folder', name: 'ws-' + id, path: '/work/' + id, branch: null, hostId: null, status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: null } })
+  const workspaces = Array.from({ length: 30 }, (_, i) => idle('w' + i))
   const asked: string[] = []
   const host = mockHost({
     capabilities: caps,
-    settings: { codexHome: h.codex, scope: 'all' },
+    settings: { claudeConfigDir: h.claude, scope: 'all' },
     results: {
-      'workspace.list': {
-        workspaces: [
-          { id: 'w1', kind: 'folder', name: 'chat-only', path: '/work/app', branch: null, hostId: null, status: { state: 'working', unread: false, terminalCount: 0, lastActivityAt: null } },
-          { id: 'w2', kind: 'folder', name: 'asleep', path: '/work/old', branch: null, hostId: null, status: { state: 'inactive', unread: false, terminalCount: 0, lastActivityAt: null } }
-        ],
-        truncated: false
-      },
+      'workspace.readContext': { workspaceId: 'w20', branch: '', displayName: 'ws-w20', terminals: [] },
+      'workspace.list': { workspaces, truncated: false },
       'agents.list': (params: unknown) => {
         const id = (params as { workspaceId?: string } | undefined)?.workspaceId
         if (id) asked.push(id)
-        return { agents: id === 'w1' ? [{ ...agent('', 'codex', CODEX), terminalId: null, title: null }] : [] }
+        return { agents: id === 'w20' ? [chat, { ...chat, state: 'done' }] : [] }
       },
       'terminal.list': { terminals: [], truncated: false },
       'statusBar.update': {}
     }
   })
   const worker = await mountWorker(main, { host, hooks, events })
-  for (let i = 0; i < 3; i++) {
-    const s = (i ? await worker.request('pitwall.setScope', { scope: 'all' }) : await worker.request('pitwall.snapshot')) as Snapshot
-    assert.equal(s.agents.length, 1, `refresh ${i}`)
-    assert.equal(s.agents[0].workspaceName, 'chat-only')
-    assert.equal(s.agents[0].canFocus, false)
-    assert.equal(s.agents[0].turn!.prompt, 'asked in a chat')
+  const check = (s: Snapshot, when: string) => {
+    assert.deepEqual(s.agents.map((a) => `${a.workspaceName} ${a.state} ${a.chat} ${a.canFocus}`), ['ws-w20 working true false', 'ws-w20 done true false'], when)
   }
-  assert.ok(!asked.includes('w2'), 'a workspace with nothing in it is not asked')
+  check((await worker.request('pitwall.snapshot')) as Snapshot, 'first look')
+  for (let i = 0; i < 4; i++) {
+    asked.length = 0
+    check((await worker.request('pitwall.setScope', { scope: 'all' })) as Snapshot, `refresh ${i}`)
+    // Orca's own events can queue a second refresh: nine per refresh, the known chat in each.
+    assert.ok(asked.length <= 9 * asked.filter((id) => id === 'w20').length, asked.join(' '))
+    assert.ok(asked.includes('w20'))
+  }
+  check((await worker.request('pitwall.setScope', { scope: 'focused' })) as Snapshot, 'focused')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
   rmSync(h.root, { recursive: true })

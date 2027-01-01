@@ -8,7 +8,7 @@
 - **简体中文.** The panel and the status bar are available in Simplified Chinese. New setting **Language**: Auto follows Orca's own language.
 - **Quiet.** A working agent whose transcript has not grown for three minutes is marked `quiet 4m`, so a long or stuck command stands out.
 - An agent Pitwall has no transcript reader for says so on its card; an agent it can read whose transcript is not on this machine says it is waiting for it.
-- Fixed: **All** left out workspaces whose only agents run in an Orca chat, with no terminal open.
+- Fixed: an agent in an Orca chat did not show at all. It now has a card with its state; Orca gives such a chat no session id, so its transcript cannot be read.
 - Fixed: a transcript that was rewritten shorter lost the rows read in that pass.
 - For contributors: adapters share one interface, `src/worker/adapter.ts`; panel text lives in `src/shared/i18n.ts`.
 

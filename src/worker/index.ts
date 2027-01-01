@@ -59,8 +59,9 @@ const LOG_MAX = 120
 const POLL_MS = 1000
 const POST_MIN_MS = 250
 const REFRESH_MS = 5000
-/** Workspace states Orca gives only when an agent is there (`active` and `inactive` are about terminals). */
-const AGENT_STATUS = new Set(['working', 'permission', 'done'])
+/** In All, workspaces with no terminal looked into per refresh for an Orca chat, after the first look at all of them. */
+const CHAT_PROBES = 8
+const CHAT_PROBES_FIRST = 200
 /** A working agent whose transcript has not grown for this long is marked quiet. */
 const QUIET_MS = 3 * 60 * 1000
 
@@ -88,6 +89,9 @@ export class Pitwall {
   /** Every kind of agent Pitwall reads a transcript for. A new one is a folder next to this file and an entry here. */
   private readonly adapters: Adapter[]
   private quietKeys = ''
+  /** Workspaces with no terminal where an agent was found (an Orca chat), and where the search for more goes on. */
+  private readonly chatWorkspaces = new Set<string>()
+  private chatProbe = -1
   private compact: CompactSettings = { enabled: true, windows: {} }
   private demoStartedAt = Date.now()
   private dirty = true
@@ -289,10 +293,13 @@ export class Pitwall {
       const res = await call<{
         workspaces: { id: string; name: string; branch: string | null; hostId: string | null; status?: { state?: string; terminalCount: number } }[]
       }>('workspace.list', { includeStatus: true }, { workspaces: [] })
-      // An Orca chat runs in no terminal: a workspace with only chats has no terminals but an agent status.
-      const live = res.workspaces.filter((w) => (w.status?.terminalCount ?? 0) > 0 || AGENT_STATUS.has(w.status?.state ?? '')).slice(0, 24)
-      for (const w of live) {
+      const live = res.workspaces.filter((w) => (w.status?.terminalCount ?? 0) > 0).slice(0, 24)
+      for (const w of [...live, ...this.chatCandidates(res.workspaces.filter((w) => !w.status?.terminalCount))]) {
         const r = await call<{ agents: AgentRow[] }>('agents.list', { workspaceId: w.id }, { agents: [] })
+        if (!w.status?.terminalCount) {
+          if (r.agents.length) this.chatWorkspaces.add(w.id)
+          else this.chatWorkspaces.delete(w.id)
+        }
         if (!r.agents.length) continue
         const tl = await call<{ terminals: { id: string; title?: string }[] }>('terminal.list', { workspaceId: w.id }, { terminals: [] })
         const titles = new Map(tl.terminals.map((t) => [t.id, t.title ?? '']))
@@ -314,6 +321,20 @@ export class Pitwall {
         this.gate.forget(key)
         this.dirty = true
       }
+  }
+
+  /**
+   * Workspaces with no terminal to ask for agents. An Orca chat runs in none, and Orca calls such a
+   * workspace inactive, so only asking tells: the ones known to have a chat, and the next few others in turn.
+   */
+  private chatCandidates<W extends { id: string }>(idle: W[]): W[] {
+    const known = idle.filter((w) => this.chatWorkspaces.has(w.id))
+    const others = idle.filter((w) => !this.chatWorkspaces.has(w.id))
+    const first = this.chatProbe < 0
+    const from = first || this.chatProbe >= others.length ? 0 : this.chatProbe
+    const next = others.slice(from, from + (first ? CHAT_PROBES_FIRST : CHAT_PROBES))
+    this.chatProbe = from + next.length
+    return [...known, ...next]
   }
 
   /** The folder of a workspace on this machine, from `workspace.list`; null for another host or when Orca does not say. */
@@ -345,8 +366,13 @@ export class Pitwall {
   }
 
   private upsert(a: AgentRow, workspaceId: string | null, workspaceName: string, branch: string | null, seen: Set<string>, titles: Map<string, string>): void {
-    const key = a.sessionId ? `s:${a.sessionId}` : a.terminalId ? `t:${a.terminalId}` : null
-    if (!key) return
+    let key = a.sessionId ? `s:${a.sessionId}` : a.terminalId ? `t:${a.terminalId}` : ''
+    if (!key) {
+      // An Orca chat can come with neither: its place among the workspace's chats is all that names it.
+      let n = 0
+      do key = `c:${workspaceId ?? ''}:${a.agent ?? 'agent'}:${n++}`
+      while (seen.has(key))
+    }
     seen.add(key)
     let t = this.tracked.get(key)
     if (!t) {
@@ -529,7 +555,8 @@ export class Pitwall {
       state,
       stateSince: t.stateSince,
       source: has ? 'transcript' : 'orca-only',
-      hasAdapter: !!c,
+      hasAdapter: !!this.adapterFor(t.agentKind),
+      chat: !t.terminalId && !t.sessionId,
       undecodable: !!c?.undecodable,
       quietSince: has ? quietSince(state, c, now) : null,
       formatUnknown: !!p?.formatUnknown(),

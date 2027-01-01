@@ -445,3 +445,13 @@ test('translated text is escaped where it lands in an attribute', () => {
   // "this transcript's format", "Claude Code's status line": an apostrophe must not end a title.
   assert.ok(!/title="[^"]*'[^"]*"/.test(html))
 })
+
+test('an Orca chat with no session says so, and its alert points to the chat', () => {
+  const s = demoSnapshot(now, now - 40_000, true)
+  s.gate = []
+  s.agents = [{ ...s.agents[0], state: 'blocked', source: 'orca-only', hasAdapter: true, chat: true, canFocus: false, model: null, costUsd: null, ctxWindow: 0, turn: null, lastTurn: null }]
+  const r = render(s, INITIAL_UI, now)
+  assert.ok(r.agents.includes('Orca does not say which session this chat is'))
+  assert.ok(!r.agents.includes('Waiting for its transcript'))
+  assert.ok(r.alerts.includes('Answer in its chat in Orca.'))
+})
