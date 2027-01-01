@@ -4,7 +4,7 @@
   "id": "pitwall",
   "name": "Pitwall",
   "version": "0.4.0",
-  "description": "A live pit wall for your coding agents: context, cost, subagents and every tool call, in Orca's right sidebar. Read-only, local, no network.",
+  "description": "A live pit wall for Claude Code, Codex and your other coding agents, in Orca's right sidebar: who needs you, context, cost, subagents and every tool call. English and 简体中文. Read-only, local, no network.",
   "author": {
     "name": "sonthh",
     "url": "https://github.com/sonthh"
@@ -20,7 +20,7 @@
   "screenshots": [
     {
       "path": "docs/screenshot-1.png",
-      "alt": "Pitwall in dark and light: an agent asking for permission, a working agent with subagents, context and tool calls"
+      "alt": "Pitwall in dark, light and Simplified Chinese: an agent asking for permission, working Claude Code and Codex agents, context and tool calls"
     }
   ],
   "engines": {

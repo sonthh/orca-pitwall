@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New cover, screenshot and demo GIF, and a plugin description that names the agents Pitwall reads.
+
 ## 0.4.0
 
 - **Codex.** A Codex agent's card now shows its model and effort, context against the window Codex reports for the session, how much of the last prompt came from cache, its turns (prompt, tools, edits, errors, duration) and its tool calls, read from `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`. Codex runs on a plan or a key Pitwall cannot price, so its cost stays empty. New setting **Codex folder** (empty: `$CODEX_HOME`, else `~/.codex`).

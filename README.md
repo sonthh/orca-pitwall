@@ -4,15 +4,25 @@
 
 ![Pitwall: agents waiting on you, context, cost, subagents and every tool call, in Orca's right sidebar](docs/cover.png)
 
-Every agent you run in an Orca terminal gets a card: what it is doing, how full its context is, what it
-costs, which subagents it spawned, and every tool call it makes, as it happens. Pitwall reads Claude Code,
-Codex, Antigravity CLI and DeepSeek Harness sessions; [any other agent](#agents) still gets its state and tool calls. When an agent stops to ask
-you for permission, Pitwall puts it at the top so it never sits waiting unseen.
+Every agent you run in Orca gets a card: what it is doing, how full its context is, what it costs, which
+subagents it spawned, and every tool call it makes, as it happens. When an agent stops to ask you for
+permission, Pitwall puts it at the top so it never sits waiting unseen.
+
+| | Model, turns, tool calls | Context | Cost, subagents, background |
+| --- | :---: | :---: | :---: |
+| **Claude Code** | ✓ | ✓ | ✓ |
+| **Codex** | ✓ | ✓ | – |
+| **Antigravity CLI**, **DeepSeek Harness** | ✓ | – | – |
+| Any other agent | state and tool calls | – | – |
+
+What each one leaves out, and why, is under [Agents](#agents). The panel speaks English and 简体中文.
 
 <p align="center"><img src="docs/pitwall-demo.gif" width="360" alt="Pitwall in demo mode: an agent asks for permission, a working agent spawns subagents, its context fills and auto-compacts"></p>
 
 Pitwall stays out of your terminal. It lives in the right sidebar, which you toggle with **⌘⌥P**
 (Ctrl+Alt+P on Windows and Linux) or by clicking its status bar item.
+
+![Three Pitwall panels: a working Claude Code agent in dark, a Codex agent with idle agents and Remote Control sessions in light, and the same panel in Simplified Chinese](docs/screenshot-1.png)
 
 ## What you get
 
